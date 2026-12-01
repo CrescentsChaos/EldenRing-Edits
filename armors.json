@@ -728,5 +728,11 @@
   {"id": 5370000, "name": "Steel Helm", "slot": "head"},
   {"id": 5370100, "name": "Steel Armor", "slot": "chest"},
   {"id": 5370200, "name": "Steel Gauntlets", "slot": "hands"},
-  {"id": 5370300, "name": "Steel Greaves", "slot": "legs"}
+  {"id": 5370300, "name": "Steel Greaves", "slot": "legs"},
+  {"id": 1930300, "name": "Deathbed Smalls", "slot": "legs"},
+  {"id": 1950100, "name": "Millicent's Robe", "slot": "chest"},
+  {"id": 1950200, "name": "Millicent's Gloves", "slot": "hands"},
+  {"id": 1950300, "name": "Millicent's Boots", "slot": "legs"},
+  {"id": 1970100, "name": "Millicent's Tunic", "slot": "chest"},
+  {"id": 1970200, "name": "Golden Prosthetic", "slot": "chest"}
 ]

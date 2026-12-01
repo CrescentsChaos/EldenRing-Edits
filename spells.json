@@ -69,5 +69,8 @@
   {"id": 2004700, "name": "Blades of Stone"},
   {"id": 2004710, "name": "Gravitational Missile"},
   {"id": 2004900, "name": "Mantle of Thorns"},
-  {"id": 2004910, "name": "Impenetrable Thorns"}
+  {"id": 2004910, "name": "Impenetrable Thorns"},
+  {"id": 2005000, "name": "Rings of Spectral Light"},
+  {"id": 2006200, "name": "Vortex of Putrescence"},
+  {"id": 2006210, "name": "Mass of Putrescence"}
 ]

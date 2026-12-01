@@ -1,5 +1,5 @@
 --[[
-  SUMMONER v1.2 for Elden Ring
+  SUMMONER v1.3 for Elden Ring
   Built against eldenring_all-in-one_Hexinton-v8_0_4 (game 1.17.1). Reuses the spawn pipeline of boss_brawl.lua.
 
   Summon any character next to you and decide whose side it is on:
@@ -26,6 +26,11 @@
   poise multipliers, "phase2", "with" companions, "anim" unstick lists, 9-digit humanoid summons).
   c2070 (Three Fingers) is skipped; the table says it crashes the game.
 
+  v1.3   Unique weapon skills come from unique_ash_of_war.json ({ "id": <weapon id>, "name": <skill name> }); the
+         built-in alias table is gone (without the file the game's weapon rows are scanned as before).
+         The ally teleport ("Teleport allies to me when ...") is a checkbox on the Summon tab.
+         The NPC id=name list moved out of this file into ai_profiles.json: entries with "role": "npc" are only
+         names for the AI list / name text, every other entry is a normal AI profile.
   v1.2   Manage tab: Remove selected / Clear fallen / Kill and clear all.  Summon tab: Delete a saved custom NPC.
          Custom NPC: AI rows are now normal NPC rows (Spirit Summon rows glow like a Mimic Tear and use follower AI
          that does nothing without an owner). The builder lists every live NPC row and has an "NPC id" override.
@@ -33,13 +38,13 @@
   CUSTOM NPC (v1.1)   Summon tab > "Builder...": a humanoid with your own weapons, shields, armor, talismans,
   spells, incantations, items, stats and name. Builds are saved in custom_npc.json; the pick lists are
   weapons.json, shields.json, armors.json, spells.json, incantations.json, items.json, talismans.json and the
-  AI choices ai_profiles.json (all in one folder, set in the builder). The gear is written into a spare
+  AI choices ai_profiles.json, unique_ash_of_war.json (all in one folder, set in the builder). The gear is written into a spare
   CharaInitParam row right before each spawn and restored when this window closes.
 ]]
 
 ------------------------------------------------------------------ config
 local K = {}
-K.VERSION = "1.2"
+K.VERSION = "1.3"
 K.OFF_SPAWN_STRUCT = 0x1E648
 K.PLAYER_PTR_OFFSET = 0x10EF8
 K.OFF_TEAM = 0x6C
@@ -1610,8 +1615,8 @@ end
 -- back when this window closes (or with "Restore game rows").
 CN.FILES = { weapons = "weapons.json", shields = "shields.json", armors = "armors.json", spells = "spells.json",
              incantations = "incantations.json", items = "items.json", talismans = "talismans.json", ashes = "ashes_of_war.json",
-             profiles = "ai_profiles.json", builds = "custom_npc.json" }
-CN.CATS = { "weapons", "shields", "armors", "spells", "incantations", "items", "talismans", "ashes" }
+             profiles = "ai_profiles.json", builds = "custom_npc.json", uniques = "unique_ash_of_war.json" }
+CN.CATS = { "weapons", "shields", "armors", "spells", "incantations", "items", "talismans", "ashes", "uniques" }
 CN.SLOTS = { 9000, 10000, 11000, 12000 }     -- spare CharaInitParam rows (the table's own debug rows)
 CN.PARAM_INDEX = 23                          -- CharaInitParam
 -- AI rows are NORMAL NPC rows (5xxxxxxxx). The old defaults were [Spirit Summon] rows (1xxxxxxxx): those carry the
@@ -1625,7 +1630,7 @@ CN.BUILTIN_PROFILES = {
   { name = "Sorcerer Rogier", param = 523250050, role = "caster" },
 }
 CN.isSpirit = function(p) return p ~= nil and p >= 100000000 and p < 200000000 end
-CN.NPC_BLOB = [==[523000000=Tanith, Volcano Manor Proprietress;523000038=Tanith, Volcano Manor Proprietress;523000138=Tanith, Volcano Manor Proprietress;523010000=White Mask Varre;523010010=White Mask Varre;523010020=White Mask Varre;523010068=White Mask Varre;523010110=White Mask Varre;523010168=White Mask Varre;523040000=Festering Fingerprint Vyke;523040020=Festering Fingerprint Vyke;523040050=Roundtable Knight Vyke;523070000=Preceptor Seluvis;523070020=Preceptor Seluvis;523070120=Preceptor Seluvis;523070220=Preceptor Seluvis;523070320=Preceptor Seluvis;523090000=Patches;523090010=Patches;523090020=Patches;523090030=Patches;523090032=Patches;523090038=Patches;523090110=Patches;523090132=Patches;523090210=Patches;523090310=Patches;523090410=Patches;523100000=Irina of Morne;523100010=Lightseeker Hyetta;523100012=Irina of Morne;523100020=Lightseeker Hyetta;523100035=Finger Maiden Hyetta;523100112=Irina of Morne;523100120=Lightseeker Hyetta;523100220=Lightseeker Hyetta;523110000=Castellan Edgar;523110012=Castellan Edgar;523110020=Castellan Edgar;523110112=Castellan Edgar;523110120=Castellan Edgar;523120000=Castellan Jerren;523120012=Castellan Jerren;523120024=Witch-Hunter Jerren;523120040=Castellan Jerren;523120124=Witch-Hunter Jerren;523120140=Castellan Jerren;523120240=Castellan Jerren;523120340=Castellan Jerren;523130000=Rya the Scout;523130020=Rya the Scout;523130030=Rya the Scout;523130038=Rya the Scout;523130130=Rya the Scout;523130138=Zorayas the Scout;523140000=Knight Diallos;523140020=Knight Diallos;523140038=Knight Diallos;523140079=Knight Diallos;523140120=Potentate Diallos;523140179=Knight Diallos;523140220=Potentate Diallos;523160000=Sorceress Sellen;523160010=Sorceress Sellen;523160012=Sorceress Sellen;523160020=Sorceress Sellen;523160024=Sorceress Sellen;523160124=Sorceress Sellen;523180000=Yura, Hunter of Bloody Fingers;523180010=Yura, Hunter of Bloody Fingers;523180020=Yura, Hunter of Bloody Fingers;523180030=Yura, Hunter of Bloody Fingers;523180050=Yura, Hunter of Bloody Fingers;523180079=Yura, Hunter of Bloody Fingers;523180110=Yura, Hunter of Bloody Fingers;523180130=Yura, Hunter of Bloody Fingers;523180210=Yura, Hunter of Bloody Fingers;523180230=Yura, Hunter of Bloody Fingers;523180330=Yura, Hunter of Bloody Fingers;523190000=D, Hunter of the Dead;523190010=D, Hunter of the Dead;523190065=D, Hunter of the Dead;523190066=D, Hunter of the Dead;523190079=D, Hunter of the Dead;523190110=D, Hunter of the Dead;523190179=D, Hunter of the Dead;523200000=Heartbroken Maiden;523200010=Heartbroken Maiden;523200079=Roderika;523200179=Roderika, Spirit Tuner;523200279=Roderika, Spirit Tuner;523210000=Kenneth Haight, Limgrave Heir;523210010=Kenneth Haight, Limgrave Heir;523210014=Kenneth Haight, Limgrave Heir;523210110=Kenneth Haight, Limgrave Heir;523220000=Fia, Deathbed Companion;523220066=Fia, Deathbed Companion;523220079=Fia, Deathbed Companion;523220166=Fia, Deathbed Companion;523220179=Fia, Deathbed Companion;523220266=Fia, Deathbed Companion;523220366=Fia, Deathbed Companion;523230000=Dung Eater;523230020=Dung Eater;523230033=Dung Eater;523230035=Dung Eater;523230079=Dung Eater;523230135=Dung Eater;523230179=Dung Eater;523230279=Dung Eater;523240000=Sir Gideon Ofnir, the All-Knowing;523240070=Sir Gideon Ofnir, the All-Knowing;523240079=Sir Gideon Ofnir, the All-Knowing;523240179=Sir Gideon Ofnir, the All-Knowing;523250000=Sorcerer Rogier;523250014=Sorcerer Rogier;523250050=Sorcerer Rogier;523250066=Sorcerer Rogier;523250079=Sorcerer Rogier;523250114=Sorcerer Rogier;523250166=Sorcerer Rogier;523250214=Sorcerer Rogier;523260000=Knight Bernahl;523260010=Knight Bernahl;523260038=Knight Bernahl;523260070=Recusant Bernahl;523270000=Eleonora, Violet Bloody Finger;523270030=Eleonora, Violet Bloody Finger;523270130=Eleonora, Violet Bloody Finger;523310000=Blackguard;523310020=Blackguard;523310033=Blackguard;523310133=Blackguard;523330000=Sorcerer Thops;523330020=Sorcerer Thops;523330024=Sorcerer Thops;523340000=Nepheli Loux, Warrior;523340014=Nepheli Loux, Warrior;523340020=Nepheli Loux, Warrior;523340079=Nepheli Loux, Warrior;523340114=Nepheli Loux, Warrior;523340120=Nepheli Loux, Warrior;523340179=Nepheli Loux, Warrior;523340214=Nepheli Loux, Warrior;523350000=Reeling Rico;523350010=Reeling Rico;523350052=Reeling Rico;523350068=Reeling Rico;523350079=Reeling Rico;523360000=Vyke's Finger Maiden;523360012=Vyke's Finger Maiden;523380000=Finger Maiden;523380016=Finger Maiden;523390000=Ensha of the Royal Remains;523390079=Ensha of the Royal Remains;523400000=Bloody Finger Ravenmount Assassin;523400020=Bloody Finger Ravenmount Assassin;523420000=Sanguine Noble;523420024=Sanguine Noble;523430000=Bloody Finger Nerijus;523440000=Great Horned Tragoth;523440026=Great Horned Tragoth;523440040=Great Horned Tragoth;523450000=Old Knight Istvan;523450010=Old Knight Istvan;523460000=Rileigh the Idle;523460030=Rileigh the Idle;523470000=Juno Hoslow, Knight of Blood;523470050=Juno Hoslow, Knight of Blood;523480000=Millicent;523480030=Millicent;523480040=Millicent;523480050=Millicent;523480056=Millicent;523480130=Millicent;523480140=Millicent;523480156=Millicent;523480230=Millicent;523480240=Millicent;523480256=Millicent;523480340=Millicent;523480440=Millicent;523490000=Sage Gowry;523490040=Sage Gowry;523490140=Sage Gowry;523490240=Sage Gowry;523490340=Sage Gowry;523510000=Scribe Corhyn;523510030=Scribe Corhyn;523510034=Scribe Corhyn;523510050=Scribe Corhyn;523510070=Scribe Corhyn;523510079=Brother Corhyn;523510130=Brother Corhyn;523510170=Scribe Corhyn;523520000=Preceptor Miriam;523520028=Preceptor Miriam;523521000=Preceptor Miriam;523521028=Preceptor Miriam;523530000=Anastasia, Tarnished-Eater;523530032=Anastasia, Tarnished-Eater;523530040=Anastasia, Tarnished-Eater;523530052=Anastasia, Tarnished-Eater;523550000=Okina;523550040=Okina;523550050=Bloody Finger Okina;523560000=Adan, Thief of Fire;523590000=Moongrum, Carian Knight;523590024=Moongrum, Carian Knight;523600000=Vargram the Raging Wolf;523600034=Vargram the Raging Wolf;523610000=Fia's Champion;523630000=Finger Maiden Therolina;523630020=Finger Maiden Therolina;523630040=Finger Maiden Therolina;523640000=Dolores the Sleeping Arrow;523640020=Dolores the Sleeping Arrow;523650000=Jarwight;523650020=Jarwight;523670000=Inaba, Disciple of Okina;523670050=Inaba, Disciple of Okina;523680000=Silver Tear;523680062=Silver Tear;523680065=Silver Tear;523690000=Recusant Henricus;523700000=Fia's Champion;523710000=Fia's Champion;523720000=Maleigh Marais, Shaded Castle Castellan;523720030=Maleigh Marais, Shaded Castle Castellan;523730000=Knight of the Great Jar;523730040=Knight of the Great Jar;523740000=Knight of the Great Jar;523740040=Knight of the Great Jar;523750000=Knight of the Great Jar;523750040=Knight of the Great Jar;523760000=Necromancer Garris;523760930=Necromancer Garris;523770000=Nameless White Mask;523770068=Nameless White Mask;523800000=Errant Sorcerer Wilhelm;523800034=Errant Sorcerer Wilhelm;523820000=Chief Guardian Arghanthy;523820050=Chief Guardian Arghanthy;523830000=Flame Guardian;523830050=Flame Guardian;523840000=Inquisitor Ghiza;523840038=Inquisitor Ghiza;523850000=Mad Tongue Alberich;523870000=Mary, Eldest Sister;523870056=Mary, Eldest Sister;523880000=Maureen, Second Sister;523880056=Maureen, Second Sister;523890000=Amy, Third Sister;523890056=Amy, Third Sister;523900000=Polyanna, Youngest Sister;523900056=Polyanna, Youngest Sister;533040100=Roundtable Knight Vyke;533090000=Patches;533090040=Patches;533110000=Castellan Edgar;533110012=Castellan Edgar;533120000=Witch-Hunter Jerren;533120024=Witch-Hunter Jerren;533121000=Castellan Jerren;533121040=Castellan Jerren;533160000=Sorceress Sellen;533160024=Sorceress Sellen;533180000=Yura, Hunter of Bloody Fingers;533180030=Yura, Hunter of Bloody Fingers;533181000=Yura, Hunter of Bloody Fingers;533181010=Yura, Hunter of Bloody Fingers;533181020=Yura, Hunter of Bloody Fingers;533181110=Yura, Hunter of Bloody Fingers;533190000=D, Hunter of the Dead;533190020=D, Hunter of the Dead;533190120=D, Hunter of the Dead;533250000=Sorcerer Rogier;533250014=Sorcerer Rogier;533260000=Knight Bernahl;533260034=Recusant Bernahl;533290000=Recusant Bernahl;533310000=Blackguard;533310026=Blackguard;533340000=Nepheli Loux, Warrior;533340014=Nepheli Loux, Warrior;533340020=Nepheli Loux, Warrior;533350000=Reeling Rico;533350068=Reeling Rico;533440000=Great Horned Tragoth;533440026=Great Horned Tragoth;533440040=Great Horned Tragoth;533450000=Old Knight Istvan;533450010=Old Knight Istvan;533480000=Millicent;533480056=Millicent;533481000=Millicent;533481026=Millicent;533481030=Millicent;533481033=Millicent;533481050=Millicent;533550000=Okina;533550040=Okina;533630000=Finger Maiden Therolina;533630040=Finger Maiden Therolina;533870000=Mary, Eldest Sister;533870056=Mary, Eldest Sister;533880000=Maureen, Second Sister;533880056=Maureen, Second Sister;533890000=Amy, Third Sister;533890056=Amy, Third Sister;533900000=Polyanna, Youngest Sister;533900056=Polyanna, Youngest Sister;543110000=Edgar the Revenger;543110020=Edgar the Revenger;543260000=Knight Bernahl;543260072=Recusant Bernahl;543270000=Eleonora, Violet Bloody Finger;543270030=Eleonora, Violet Bloody Finger;543270130=Eleonora, Violet Bloody Finger;543390000=Ensha of the Royal Remains;543390079=Ensha of the Royal Remains;543430000=Bloody Finger Nerijus;543430010=Bloody Finger Nerijus;543430052=Sanguine Noble;543480000=Millicent;543480040=Millicent;543690000=Sage Gowry;543690010=Sage Gowry;543850000=Mad Tongue Alberich;543850079=Mad Tongue Alberich]==]
+-- NPC id -> name list now lives in ai_profiles.json (entries with "role": "npc")
 
 -- slot table (offsets = CharaInitParam fields, see skills_ref_params.md [23])
 CN.SL = {}
@@ -1862,25 +1867,30 @@ function CN.loadCat(kind)
     return a.id < b.id
   end)
   CN.cat[kind] = { list = list, by = by }
-  if kind == "weapons" then CN.uniq = nil end         -- unique-skill names come from this list
+  if kind == "weapons" or kind == "shields" or kind == "uniques" then CN.uniq = nil end   -- unique-skill list depends on these
   return #list
 end
 
 function CN.loadProfiles()
-  local list = {}
+  local list, rn, ro = {}, {}, {}
   local data = readFile((CN.folder or "") .. CN.FILES.profiles)
   if data then
     local ok, obj = pcall(parseJson, data)
     if ok and type(obj) == "table" then
       for _, e in ipairs(obj) do
-        if type(e) == "table" and e.name and cnInt(e.param) then
-          list[#list + 1] = { name = tostring(e.name), param = cnInt(e.param), think = cnInt(e.think), role = e.role }
+        local param = type(e) == "table" and e.name and cnInt(e.param)
+        if param then
+          if e.role == "npc" then                          -- a plain id -> name entry (no AI profile)
+            if not rn[param] then rn[param] = tostring(e.name); ro[#ro + 1] = param end
+          else
+            list[#list + 1] = { name = tostring(e.name), param = param, think = cnInt(e.think), role = e.role }
+          end
         end
       end
     end
   end
   if #list == 0 then for _, p in ipairs(CN.BUILTIN_PROFILES) do list[#list + 1] = p end end
-  CN.profiles = list
+  CN.profiles, CN.rowNm, CN.rowOrder = list, rn, ro
 end
 
 function CN.profile(b)
@@ -2038,15 +2048,8 @@ end
 
 -- the pick list of the AI combo: profiles first, then every live normal NPC row that has a known name
 function CN.npcNames()
-  if CN.npcNm then return CN.npcNm end
-  local nm, order = {}, {}
-  for ids, name in CN.NPC_BLOB:gmatch("(%d+)=([^;]+)") do
-    local id = tonumber(ids)
-    nm[id] = name
-    order[#order + 1] = id
-  end
-  CN.npcNm, CN.npcOrder = nm, order
-  return nm
+  if not CN.rowNm then CN.loadProfiles() end
+  return CN.rowNm
 end
 
 function CN.buildAiList()
@@ -2060,7 +2063,7 @@ function CN.buildAiList()
   local nm = CN.npcNames()
   if loadParamRows() and npcRows then
     local ids = {}
-    for _, id in ipairs(CN.npcOrder) do
+    for _, id in ipairs(CN.rowOrder or {}) do
       if not seen[id] and npcRows[id] then ids[#ids + 1] = id; seen[id] = true end
     end
     table.sort(ids, function(a, b)
@@ -2331,44 +2334,75 @@ end
 -- they are only the art id in the weapon row's +0x198. They are read live from the game: every standard weapon row
 -- whose art id belongs to no Ash of War is one. Their picker id is CN.UNIQ + art id (always far above any gem id).
 CN.UNIQ = 1000000000
-CN.UNIQ_ALIAS = {                      -- skill names for well-known ones, keyed by the weapon's base id
-  [9020000] = "Waterfowl Dance", [9040000] = "Corpse Piler", [9060000] = "Transient Moonlight",
-  [3140000] = "Taker's Flame", [3090000] = "Moonlight Greatsword", [2140000] = "Night-and-Flame Stance",
-  [4080000] = "Wave of Destruction", [3100000] = "Wave of Gold", [8030000] = "Bloodhound's Finesse",
-}
+-- unique_ash_of_war.json: [ { "id": <weapon id>, "name": <skill name> }, ... ]. The id is the weapon whose default art
+-- is the skill; the art id itself is read from that weapon's row in the game. Weapons that do not exist in this game
+-- version are skipped. Without the file every standard weapon row whose art belongs to no Ash of War is listed instead.
 
 function CN.buildUniques()
   if CN.uniq then return CN.uniq end
   local weps, gems = CN.rowsOf(0), CN.rowsOf(154)
   local lay = CN.ashLayout()
   if not (weps and gems and lay) then return nil end
-  local artSet = {}
-  for _, g in pairs(gems) do
-    local a = readInteger(g + 0x18)
-    if a and a > 0 then artSet[a & 0xFFFFFFFF] = true end
+  local live
+  local function wepRow(id)
+    if weps[id] then return weps[id] end
+    live = live or CN.rowsOf(0, true) or {}
+    return live[id]
   end
-  local ids = {}
-  for id in pairs(weps) do
-    if id >= 1000000 and id % 1000 == 0 then ids[#ids + 1] = id end
+  local function wepName(id)
+    for _, k in ipairs({ "weapons", "shields" }) do
+      local c = CN.cat[k]
+      local n = c and c.by[id]
+      if n then return n end
+    end
+    return "weapon " .. id
   end
-  table.sort(ids)
-  local list, by, seen = {}, {}, {}
-  local wc = CN.cat and CN.cat.weapons
-  for _, id in ipairs(ids) do
-    local art = (readInteger(weps[id] + lay.arts) or 0) & 0xFFFFFFFF
-    if art > 0 and not artSet[art] and not seen[art] then
-      seen[art] = true
-      local wn = (wc and wc.by[id]) or ("weapon " .. id)
-      local nm = CN.UNIQ_ALIAS[id]
-      local e = { id = CN.UNIQ + art, name = nm and (nm .. " (" .. wn .. ")") or ("Unique skill: " .. wn),
-                  wt = readSmallInteger(weps[id] + 0x1A6), src = id }
-      e.lname = e.name:lower()
-      list[#list + 1] = e
-      by[e.id] = e
+  local list, by, byArt, missing = {}, {}, {}, 0
+  local function add(srcId, skill)
+    local row = wepRow(srcId)
+    if not row then missing = missing + 1 return end
+    local art = (readInteger(row + lay.arts) or 0) & 0xFFFFFFFF
+    if art <= 0 then missing = missing + 1 return end
+    local label = (skill and skill ~= "") and skill or nil
+    local prev = byArt[art]
+    if prev then                                          -- same art listed twice: keep one row, merge the names
+      if label and not prev.skills[label] then
+        prev.skills[label] = true
+        prev.name = prev.name .. " / " .. label
+        prev.lname = prev.name:lower()
+      end
+      return
+    end
+    local wn = wepName(srcId)
+    local e = { id = CN.UNIQ + art, name = (label or "Unique skill") .. " (" .. wn .. ")",
+                wt = readSmallInteger(row + 0x1A6), src = srcId, skills = {} }
+    if label then e.skills[label] = true end
+    e.lname = e.name:lower()
+    byArt[art] = e
+    list[#list + 1] = e
+    by[e.id] = e
+  end
+  local jc = CN.cat.uniques
+  if jc and #jc.list > 0 then
+    for _, j in ipairs(jc.list) do add(j.id, j.name) end
+  else
+    local artSet = {}
+    for _, g in pairs(gems) do
+      local a = readInteger(g + 0x18)
+      if a and a > 0 then artSet[a & 0xFFFFFFFF] = true end
+    end
+    local ids = {}
+    for id in pairs(weps) do
+      if id >= 1000000 and id % 1000 == 0 then ids[#ids + 1] = id end
+    end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local art = (readInteger(weps[id] + lay.arts) or 0) & 0xFFFFFFFF
+      if art > 0 and not artSet[art] then add(id, nil) end
     end
   end
-  table.sort(list, function(a, b) return a.lname < b.lname end)
-  CN.uniq = { list = list, by = by }
+  table.sort(list, function(x, y) return x.lname < y.lname end)
+  CN.uniq = { list = list, by = by, missing = missing }
   return CN.uniq
 end
 
@@ -2454,6 +2488,12 @@ function CN.ashReport(b)
   out[#out + 1] = lay and string.format("art field +%X (%s: %d of %d base weapon rows match a gem's art)", lay.arts,
                        lay.detected and "verified" or "NOT verified", lay.hits, lay.rows)
                        or "NOTHING detected (weapon or gem rows missing)"
+  do
+    local u = CN.buildUniques()
+    out[#out + 1] = u and string.format("unique skills: %d listed, %d entries skipped (weapon missing in this game version)  [%s]",
+                                        #u.list, u.missing or 0, (CN.cat.uniques and "unique_ash_of_war.json") or "game scan")
+                      or "unique skills: not built yet"
+  end
   local live = CN.rowsOf(0, true)
   local function levels(t, base)
     local s = {}
@@ -2604,7 +2644,7 @@ end
 ------------------------------------------------------------------ UI: window
 local COL_TITLE_BG = 0x2A1F1A    -- BGR
 local COL_GOOD, COL_BAD, COL_INFO, COL_DIM = 0x2E7D32, 0x1C1CC0, 0x404040, 0x707070
-local TAB_H = 290
+local TAB_H = 312
 
 local form = createForm(true)
 form.Caption = "Summoner - Elden Ring"
@@ -2748,6 +2788,11 @@ do
   UI.cnIndep = button(r, "Independent")
   UI.cnBuilder = button(r, "Builder...", nil, true)
   UI.cnDelete = button(r, "Delete saved")
+
+  r = newRow(p, 276)
+  UI.follow = check(r, "Teleport allies to me when they are farther than", true)
+  UI.followDist = edit(r, K.FOLLOW_DIST, 40)
+  label(r, "m   (untick: allies stay wherever they are)", true)
 end
 
 ------------------------------------------------------------------ UI: tab 2 - batch
@@ -2809,10 +2854,6 @@ do
   UI.btnTeam = button(r, "Set team")
 
   r = newRow(p, 118)
-  UI.follow = check(r, "Allies follow me", true)
-  label(r, "bring them if farther than")
-  UI.followDist = edit(r, K.FOLLOW_DIST, 40)
-  label(r, "m")
   UI.autoRev = check(r, "Auto-revive fallen allies after", false)
   UI.autoRevSec = edit(r, 5, 36)
   label(r, "s")
