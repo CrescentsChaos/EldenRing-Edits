@@ -31,6 +31,7 @@
          The ally teleport ("Teleport allies to me when ...") is a checkbox on the Summon tab.
          The NPC id=name list moved out of this file into ai_profiles.json: entries with "role": "npc" are only
          names for the AI list / name text, every other entry is a normal AI profile.
+         Interface redone: title bar with live game state, tab strip, grouped sections, hover hints, resizable layout.
   v1.2   Manage tab: Remove selected / Clear fallen / Kill and clear all.  Summon tab: Delete a saved custom NPC.
          Custom NPC: AI rows are now normal NPC rows (Spirit Summon rows glow like a Mimic Tear and use follower AI
          that does nothing without an owner). The builder lists every live NPC row and has an "NPC id" override.
@@ -2644,15 +2645,22 @@ end
 ------------------------------------------------------------------ UI: window
 local COL_TITLE_BG = 0x2A1F1A    -- BGR
 local COL_GOOD, COL_BAD, COL_INFO, COL_DIM = 0x2E7D32, 0x1C1CC0, 0x404040, 0x707070
-local TAB_H = 312
+local TAB_H = 352
+UI.C = {                          -- extra colours (BGR); kept in one table because Lua allows 200 locals per chunk
+  page = 0xF0F0F0, tabOff = 0xDCDCDC, accent = 0x3296C8, light = 0xE6E6E6, sub = 0xC8C8C8, hdr = 0xE6E6E6,
+  ally = 0x5AA046, enemy = 0x4646C8, indep = 0x28A0E1,
+  dotGood = 0x78C850, dotWarn = 0x28B4F0, dotBad = 0x3C3CDC,
+}
+UI.grp = {}                       -- group boxes that stretch with the window
 
 local form = createForm(true)
-form.Caption = "Summoner - Elden Ring"
-form.ClientWidth, form.ClientHeight = 960, 760
+form.Caption = "Summoner " .. K.VERSION .. " - Elden Ring"
+form.ClientWidth, form.ClientHeight = 1040, 780
 form.Position = "poScreenCenter"
 try(function() form.BorderStyle = "bsSizeable" end)
 try(function() form.DoubleBuffered = true end)
-try(function() form.Constraints.MinWidth = 800; form.Constraints.MinHeight = 560 end)
+try(function() form.Constraints.MinWidth = 900; form.Constraints.MinHeight = 620 end)
+try(function() form.Font.Name = "Segoe UI" end)
 try(function() form.Font.Size = 9 end)
 try(function() form.Canvas.Font.Size = form.Font.Size; form.Canvas.Font.Name = form.Font.Name end)
 
@@ -2669,34 +2677,59 @@ local function mkPanel(parent)
   return p
 end
 
+-- title bar: name, version, live game state, summon counter
 local title = mkPanel(form)
 try(function() title.Color = COL_TITLE_BG end)
 local tl = createLabel(title)
 tl.Caption = "SUMMONER"
-tl.Left, tl.Top = 14, 6
-try(function() tl.Font.Size = 15 end)
+tl.Left, tl.Top = 16, 4
+try(function() tl.Font.Size = 16 end)
 try(function() tl.Font.Style = "[fsBold]" end)
 try(function() tl.Font.Color = 0xFFFFFF end)
 local ts = createLabel(title)
-ts.Caption = "Summon characters as ally, enemy or independent  -  offline play only"
-ts.Left, ts.Top = 160, 14
-try(function() ts.Font.Color = 0xC8C8C8 end)
+ts.Caption = "Version " .. K.VERSION .. "   -   summon characters as ally, enemy or independent   -   offline play only"
+ts.Left, ts.Top = 18, 34
+try(function() ts.Font.Color = UI.C.sub end)
+UI.dot = mkPanel(title)
+UI.dot.Width, UI.dot.Height = 12, 12
+try(function() UI.dot.Color = UI.C.dotBad end)
+UI.chip = createLabel(title)
+UI.chip.Caption = ""
+try(function() UI.chip.Font.Style = "[fsBold]" end)
+try(function() UI.chip.Font.Color = UI.C.light end)
+UI.qLbl = createLabel(title)
+UI.qLbl.Caption = ""
+try(function() UI.qLbl.Font.Color = UI.C.sub end)
 
+-- tab strip: the active tab takes the colour of the page below it and shows a gold bar on top
 local tabBar = mkPanel(form)
+try(function() tabBar.Color = UI.C.tabOff end)
 local tabs, tabBtns = {}, {}
-for i = 1, 3 do tabs[i] = mkPanel(form) end
+UI.tabStrip = {}
+for i = 1, 3 do
+  tabs[i] = mkPanel(form)
+  try(function() tabs[i].Color = UI.C.page end)
+end
 local function showTab(n)
   for i = 1, 3 do
     tabs[i].Visible = (i == n)
+    try(function() tabBtns[i].Color = (i == n) and UI.C.page or UI.C.tabOff end)
     try(function() tabBtns[i].Font.Style = (i == n) and "[fsBold]" or "[]" end)
+    try(function() UI.tabStrip[i].Visible = (i == n) end)
   end
 end
-for i, cap in ipairs({ "Summon", "Batch", "Manage && options" }) do
-  local b = createButton(tabBar)
+for i, cap in ipairs({ "Summon", "Batch", "Manage and options" }) do
+  local b = mkPanel(tabBar)
   b.Caption = cap
-  b.Left, b.Top, b.Width, b.Height = 10 + (i - 1) * 150, 3, 144, 28
+  b.Left, b.Top, b.Width, b.Height = 10 + (i - 1) * 176, 4, 170, 32
+  try(function() b.Font.Color = 0x303030 end)
+  try(function() b.Cursor = crHandPoint end)
   b.OnClick = function() showTab(i) end
-  tabBtns[i] = b
+  local s = mkPanel(b)
+  s.Left, s.Top, s.Width, s.Height = 0, 0, 170, 3
+  try(function() s.Color = UI.C.accent end)
+  s.OnClick = function() showTab(i) end
+  tabBtns[i], UI.tabStrip[i] = b, s
 end
 
 -- row helpers: controls are placed left to right at fixed positions
@@ -2739,73 +2772,98 @@ local function combo(r, w)
   return put(r, c, w)
 end
 
+-- a titled group box (falls back to a plain panel); reg = true lets it stretch with the main window
+function UI.group(parent, caption, x, y, w, h, reg)
+  local g
+  pcall(function() g = createGroupBox(parent) end)
+  if not g then g = mkPanel(parent) end
+  g.Caption = caption
+  g.Left, g.Top, g.Width, g.Height = x, y, w, h
+  if reg then UI.grp[#UI.grp + 1] = g end
+  return g
+end
+
+function UI.tip(c, text)                       -- hover hint
+  try(function() c.Hint = text; c.ShowHint = true end)
+  return c
+end
+
 ------------------------------------------------------------------ UI: tab 1 - summon
 do
   local p = tabs[1]
-  local r = newRow(p, 10)
+  local g = UI.group(p, "Character", 10, 4, 1020, 108, true)
+  local r = newRow(g, 4); r.x = 12
   label(r, "Search:")
-  UI.search = edit(r, "", 150)
+  UI.search = UI.tip(edit(r, "", 170), "Type part of a name to filter the character list.")
   label(r, "Character:")
-  UI.combo = combo(r, 590)
-
-  r = newRow(p, 46)
+  UI.combo = combo(r, 640)
+  r = newRow(g, 36); r.x = 12
   label(r, "Row:")
-  UI.variant = combo(r, 330)
+  UI.variant = UI.tip(combo(r, 360), "Live NpcParam rows of the chosen character (with their HP), to summon an exact variant.")
   label(r, "Custom:")
-  UI.custom = edit(r, "", 310)
+  UI.custom = UI.tip(edit(r, "", 380), "Optional. When filled it overrides the character and row above.")
+  r = newRow(g, 68); r.x = 12
+  label(r, "Custom accepts a name, c4760, 47600000, 47600000=47600010 or c4760:47600000=47600010.", true)
 
-  r = newRow(p, 76)
-  label(r, "Custom accepts: a name, c4760, 47600000, 47600000=47600010 or c4760:47600000=47600010.  It overrides the two boxes above.", true)
-
-  r = newRow(p, 104)
+  g = UI.group(p, "Options", 10, 116, 1020, 86, true)
+  r = newRow(g, 4); r.x = 12
   label(r, "Count:")
-  UI.count = edit(r, 1, 44)
+  UI.count = UI.tip(edit(r, 1, 44), "How many copies to summon (up to " .. K.MAX_COPIES .. ").")
   label(r, "Distance from me (m):")
-  UI.dist = edit(r, K.DEFAULT_DIST, 50)
+  UI.dist = UI.tip(edit(r, K.DEFAULT_DIST, 50), "How far from you the summons appear.")
   label(r, "HP multiplier (x):")
-  UI.hp = edit(r, 1, 56)
-  UI.god = check(r, "Invincible (no damage, cannot die)", false)
+  UI.hp = UI.tip(edit(r, 1, 56), "Multiplies the maximum HP of the summon.")
   label(r, "Team ID:")
-  UI.team = edit(r, "", 44)
+  UI.team = UI.tip(edit(r, "", 44), "Optional. Forces this team id; blank = the team of the chosen side.")
+  UI.god = UI.tip(check(r, "Invincible (no damage, cannot die)", false), "The summon takes no damage and cannot die.")
+  r = newRow(g, 38); r.x = 12
+  UI.follow = UI.tip(check(r, "Teleport allies to me when they are farther than", true),
+    "Allies that wander farther than this distance are put next to you. Untick to let them stay where they are.")
+  UI.followDist = edit(r, K.FOLLOW_DIST, 40)
+  label(r, "m   (untick: allies stay wherever they are)", true)
 
-  r = newRow(p, 144)
-  UI.btnAlly  = button(r, "SUMMON  ALLY", 220, true, 36)
-  UI.btnEnemy = button(r, "SUMMON  ENEMY", 220, true, 36)
-  UI.btnIndep = button(r, "SUMMON  INDEPENDENT", 250, true, 36)
+  g = UI.group(p, "Summon as", 10, 206, 1020, 72, true)
+  r = newRow(g, 4); r.x = 12
+  local function accent(col)
+    local a = mkPanel(g)
+    try(function() a.Color = col end)
+    put(r, a, 6, 36)
+    r.x = r.x - 4
+  end
+  accent(UI.C.ally);  UI.btnAlly  = UI.tip(button(r, "SUMMON  ALLY", 150, true, 36), "Fights for you (spirit-summon team), follows you.")
+  accent(UI.C.enemy); UI.btnEnemy = UI.tip(button(r, "SUMMON  ENEMY", 150, true, 36), "Hostile to you; keeps its own enemy team.")
+  accent(UI.C.indep); UI.btnIndep = UI.tip(button(r, "SUMMON  INDEPENDENT", 200, true, 36), "Its own faction: attacks allies, enemies and other independents.")
+  r.x = r.x + 20
+  r.y = r.y + 4
+  label(r, "Locked-on target:")
+  UI.lockAlly  = UI.tip(button(r, "Ally"), "Make the character you are locked on to an ally.")
+  UI.lockEnemy = UI.tip(button(r, "Enemy"), "Make the character you are locked on to an enemy.")
+  UI.lockIndep = UI.tip(button(r, "Independent"), "Make the character you are locked on to independent.")
 
-  r = newRow(p, 196)
-  label(r, "Character I am locked on to:")
-  UI.lockAlly  = button(r, "Make ally")
-  UI.lockEnemy = button(r, "Make enemy")
-  UI.lockIndep = button(r, "Make independent")
-
-  r = newRow(p, 238)
-  label(r, "Custom NPC:")
-  UI.cnSearch = edit(r, "", 100)
-  UI.cnCombo = combo(r, 210)
+  g = UI.group(p, "Custom NPC", 10, 282, 1020, 58, true)
+  r = newRow(g, 4); r.x = 12
+  label(r, "Saved build:")
+  UI.cnSearch = UI.tip(edit(r, "", 110), "Type to filter the saved builds.")
+  UI.cnCombo = combo(r, 260)
   UI.cnAlly  = button(r, "Ally")
   UI.cnEnemy = button(r, "Enemy")
   UI.cnIndep = button(r, "Independent")
-  UI.cnBuilder = button(r, "Builder...", nil, true)
-  UI.cnDelete = button(r, "Delete saved")
-
-  r = newRow(p, 276)
-  UI.follow = check(r, "Teleport allies to me when they are farther than", true)
-  UI.followDist = edit(r, K.FOLLOW_DIST, 40)
-  label(r, "m   (untick: allies stay wherever they are)", true)
+  UI.cnBuilder = UI.tip(button(r, "Builder...", nil, true), "Open the custom NPC builder (weapons, armor, spells, stats, name).")
+  UI.cnDelete = UI.tip(button(r, "Delete saved"), "Delete the selected saved build from custom_npc.json.")
 end
 
 ------------------------------------------------------------------ UI: tab 2 - batch
 do
   local p = tabs[2]
-  local r = newRow(p, 8)
+  local g = UI.group(p, "Batch squad", 10, 4, 1020, 330, true)
+  local r = newRow(g, 4); r.x = 12
   label(r, "One summon per line:   ally: Blaidd x2     enemy: Malenia *3     indep: c4760:47600000     (x2 = copies, *3 = HP multiplier, # = comment)", true)
-  UI.batch = createMemo(p)
-  UI.batch.Left, UI.batch.Top, UI.batch.Width, UI.batch.Height = 14, 38, 900, 150
+  UI.batch = createMemo(g)
+  UI.batch.Left, UI.batch.Top, UI.batch.Width, UI.batch.Height = 12, 30, 990, 230
   try(function() UI.batch.ScrollBars = "ssVertical" end)
   UI.batch.Lines.Text = "# example squad\nally: Blaidd\nenemy: Maliketh\nindep: Morgott"
-  r = newRow(p, 200)
-  UI.btnBatch = button(r, "Summon batch", 160, true)
+  r = newRow(g, 268); r.x = 12
+  UI.btnBatch = UI.tip(button(r, "Summon batch", 160, true), "Summon every line of the box above.")
   UI.btnSave = button(r, "Save squad...")
   UI.btnLoad = button(r, "Load squad...")
   UI.btnBatchClear = button(r, "Clear box")
@@ -2814,68 +2872,72 @@ end
 ------------------------------------------------------------------ UI: tab 3 - manage & options
 do
   local p = tabs[3]
-  local r = newRow(p, 8)
-  label(r, "Selected:")
+  local g = UI.group(p, "Selected character", 10, 4, 1020, 90, true)
+  local r = newRow(g, 4); r.x = 12
+  label(r, "Set side:")
   UI.selAlly  = button(r, "-> Ally")
   UI.selEnemy = button(r, "-> Enemy")
   UI.selIndep = button(r, "-> Independent")
+  r.x = r.x + 16
   UI.selHeal  = button(r, "Heal")
-  UI.selRevive = button(r, "Revive")
+  UI.selRevive = UI.tip(button(r, "Revive"), "Respawn the selected character where it fell.")
   UI.selBring = button(r, "Bring to me")
   UI.selKill  = button(r, "Kill")
   UI.selGod   = button(r, "Toggle invincible")
-
-  r = newRow(p, 44)
-  label(r, "Selected HP x")
+  r = newRow(g, 36); r.x = 12
+  label(r, "HP x")
   UI.selHp = edit(r, 2, 50)
-  UI.btnHpSel = button(r, "Set HP")
+  UI.btnHpSel = UI.tip(button(r, "Set HP"), "Set the maximum HP of the selected character to this multiple of its base HP.")
+  r.x = r.x + 12
+  label(r, "Team ID:")
+  UI.selTeam = UI.tip(edit(r, "", 44), "Blank = back to the team of its side.")
+  UI.btnTeam = button(r, "Set team")
+  r.x = r.x + 12
   label(r, "Anim ID:")
   UI.animId = edit(r, "", 70)
   UI.btnPlay = button(r, "Play on selected")
   UI.btnRelease = button(r, "Release anim")
-  UI.btnLog = button(r, "Anim log")
+  UI.btnLog = UI.tip(button(r, "Anim log"), "Shows every animation id the summons played (to find the ids of a stuck spawn).")
 
-  r = newRow(p, 80)
+  g = UI.group(p, "Everyone and list", 10, 98, 1020, 90, true)
+  r = newRow(g, 4); r.x = 12
   label(r, "Everyone:")
   UI.allHeal = button(r, "Heal all")
   UI.allRevive = button(r, "Revive all")
   UI.allBring = button(r, "Bring all to me")
-  UI.allProvoke = button(r, "Provoke")
+  UI.allProvoke = UI.tip(button(r, "Provoke"), "Puts opposing summons point-blank next to each other for a few seconds.")
   UI.allKill = button(r, "Kill all")
-  UI.allRelease = button(r, "Release all (restore teams)")
-
-  r = newRow(p, 246)
-  label(r, "Clear list:")
-  UI.rmSel  = button(r, "Remove selected")
+  UI.allRelease = UI.tip(button(r, "Release all (restore teams)"), "Gives every character its own team back and empties the list.")
+  r = newRow(g, 36); r.x = 12
+  label(r, "List:")
+  UI.rmSel  = UI.tip(button(r, "Remove selected"), "Takes the character off the list; it stays in the world with its own team.")
   UI.rmDead = button(r, "Clear fallen")
-  UI.rmKill = button(r, "Kill and clear all")
-  label(r, "Team ID of selected:")
-  UI.selTeam = edit(r, "", 44)
-  UI.btnTeam = button(r, "Set team")
+  UI.rmKill = UI.tip(button(r, "Kill and clear all"), "Kills everyone, empties the list and cancels pending summons.")
 
-  r = newRow(p, 118)
+  g = UI.group(p, "Behaviour, teams and files", 10, 192, 1020, 156, true)
+  r = newRow(g, 4); r.x = 12
   UI.autoRev = check(r, "Auto-revive fallen allies after", false)
   UI.autoRevSec = edit(r, 5, 36)
   label(r, "s")
-
-  r = newRow(p, 150)
+  r.x = r.x + 24
   UI.phase = check(r, "Chain phase 2 from npc.json when a boss falls", true)
+  r = newRow(g, 36); r.x = 12
   UI.ignore = check(r, "Independents ignore me (experimental: clears their target when it is me)", false)
-
-  r = newRow(p, 182)
+  r = newRow(g, 68); r.x = 12
   label(r, "Ally team")
   UI.allyTeam = edit(r, K.TEAM_ALLY, 44)
+  r.x = r.x + 12
   label(r, "Enemy team (blank = its own, friendly NPCs become 6)")
   UI.enemyTeam = edit(r, "", 44)
+  r.x = r.x + 12
   label(r, "Independent team")
   UI.indepTeam = edit(r, K.TEAM_INDEP, 44)
-
-  r = newRow(p, 214)
+  r = newRow(g, 102); r.x = 12
   label(r, "npc.json (optional):")
-  UI.path = edit(r, "", 360)
+  UI.path = edit(r, "", 440)
   UI.btnBrowse = button(r, "Browse...")
   UI.btnReload = button(r, "Reload")
-  UI.loadLbl = createLabel(p)
+  UI.loadLbl = createLabel(g)
   UI.loadLbl.Caption = ""
   UI.loadLbl.Left, UI.loadLbl.Top = r.x, r.y + 5
 end
@@ -2909,6 +2971,18 @@ for _, caption in ipairs({ "#", "Character", "Mode", "HP", "Team (now / orig)", 
   try(function() local c = UI.lv.Columns.add(); c.Caption = caption; c.Width = 80; cols[#cols + 1] = c end)
 end
 
+-- header above the list
+UI.listHdr = mkPanel(form)
+try(function() UI.listHdr.Color = UI.C.hdr end)
+UI.listHdrLbl = createLabel(UI.listHdr)
+UI.listHdrLbl.Caption = "Summoned characters"
+UI.listHdrLbl.Left, UI.listHdrLbl.Top = 12, 4
+try(function() UI.listHdrLbl.Font.Style = "[fsBold]" end)
+UI.listHdrHint = createLabel(UI.listHdr)
+UI.listHdrHint.Caption = "Click a row to select it, then use the Manage tab."
+UI.listHdrHint.Left, UI.listHdrHint.Top = 190, 5
+try(function() UI.listHdrHint.Font.Color = COL_DIM end)
+
 local bar = mkPanel(form)
 try(function() bar.Color = 0xEFEFEF end)
 local statusLbl = createLabel(bar)
@@ -2916,17 +2990,40 @@ statusLbl.Left, statusLbl.Top = 10, 7
 
 local function relayout()
   local W, H = form.ClientWidth, form.ClientHeight
-  title.Left, title.Top, title.Width, title.Height = 0, 0, W, 46
-  tabBar.Left, tabBar.Top, tabBar.Width, tabBar.Height = 0, 46, W, 34
-  for i = 1, 3 do tabs[i].Left, tabs[i].Top, tabs[i].Width, tabs[i].Height = 0, 80, W, TAB_H end
-  local top = 80 + TAB_H + 6
-  UI.lv.Left, UI.lv.Top, UI.lv.Width = 10, top, W - 20
-  UI.lv.Height = math.max(60, H - top - 36)
+  title.Left, title.Top, title.Width, title.Height = 0, 0, W, 54
+  UI.dot.Left, UI.dot.Top = W - 262, 11
+  UI.chip.Left, UI.chip.Top = W - 244, 8
+  UI.qLbl.Left, UI.qLbl.Top = W - 244, 29
+  tabBar.Left, tabBar.Top, tabBar.Width, tabBar.Height = 0, 54, W, 36
+  for i = 1, 3 do tabs[i].Left, tabs[i].Top, tabs[i].Width, tabs[i].Height = 0, 90, W, TAB_H end
+  for _, g in ipairs(UI.grp) do g.Width = W - 20 end
+  if UI.batch then UI.batch.Width = math.max(200, W - 20 - 30) end
+  local top = 90 + TAB_H + 4
+  UI.listHdr.Left, UI.listHdr.Top, UI.listHdr.Width, UI.listHdr.Height = 0, top, W, 24
+  UI.lv.Left, UI.lv.Top, UI.lv.Width = 10, top + 26, W - 20
+  UI.lv.Height = math.max(60, H - (top + 26) - 36)
   bar.Left, bar.Top, bar.Width, bar.Height = 0, H - 30, W, 30
   local usable = W - 20 - 24
   for i, c in ipairs(cols) do try(function() c.Width = math.floor(usable * COL_FRAC[i]) end) end
 end
 form.OnResize = relayout
+
+-- live game state + counters in the title bar
+UI.refreshChip = function()
+  local txt, col
+  if not getAddressSafe("WorldChrMan") then
+    txt, col = "Game: attach and tick [ Enable ]", UI.C.dotBad
+  elseif not worldChrMan() or not playerChr() then
+    txt, col = "Game: not in the world yet", UI.C.dotWarn
+  else
+    txt, col = "Game: in the world - ready", UI.C.dotGood
+  end
+  UI.chip.Caption = txt
+  try(function() UI.dot.Color = col end)
+  local up = 0
+  for _, f in ipairs(S.summons) do if alive(f) then up = up + 1 end end
+  UI.qLbl.Caption = string.format("Summons %d (%d alive)   |   Queue %d", #S.summons, up, #S.jobs + (S.current and 1 or 0))
+end
 
 UI.setStatus = function(msg, kind)
   if msg == nil then return end
@@ -3422,10 +3519,11 @@ function CN.openBuilder()
   CN.edit = CN.edit or CN.newBuild("My NPC")
   local f = createForm(false)
   CN.form = f
-  f.Caption = "Custom NPC builder - Summoner"
-  f.ClientWidth, f.ClientHeight = 940, 704
+  f.Caption = "Custom NPC builder - Summoner " .. K.VERSION
+  f.ClientWidth, f.ClientHeight = 980, 760
   f.Position = "poScreenCenter"
   try(function() f.BorderStyle = "bsSingle" end)
+  try(function() f.Font.Name = "Segoe UI" end)
   try(function() f.Font.Size = 9 end)
 
   local function status(msg, kind)
@@ -3433,21 +3531,38 @@ function CN.openBuilder()
     try(function() ui.status.Font.Color = (kind == "bad" and COL_BAD) or (kind == "good" and COL_GOOD) or COL_INFO end)
   end
 
-  -- row 1: name + saved builds
-  local r = newRow(f, 10)
+  -- header
+  local hdr = mkPanel(f)
+  try(function() hdr.Color = COL_TITLE_BG end)
+  hdr.Left, hdr.Top, hdr.Width, hdr.Height = 0, 0, 980, 38
+  local hl = createLabel(hdr)
+  hl.Caption = "CUSTOM NPC BUILDER"
+  hl.Left, hl.Top = 14, 8
+  try(function() hl.Font.Size = 12 end)
+  try(function() hl.Font.Style = "[fsBold]" end)
+  try(function() hl.Font.Color = 0xFFFFFF end)
+  local hs = createLabel(hdr)
+  hs.Caption = "weapons, armor, spells, items, stats and a name for a humanoid summon"
+  hs.Left, hs.Top = 250, 12
+  try(function() hs.Font.Color = UI.C.sub end)
+
+  -- identity: name + saved builds
+  local g = UI.group(f, "Identity", 10, 46, 960, 62)
+  local r = newRow(g, 4); r.x = 12
   label(r, "Name:")
-  ui.name = edit(r, "", 190)
+  ui.name = edit(r, "", 200)
   label(r, "Saved builds:")
-  ui.saved = combo(r, 210)
-  ui.btnLoad = button(r, "Load")
-  ui.btnSave = button(r, "Save")
+  ui.saved = combo(r, 230)
+  ui.btnLoad = UI.tip(button(r, "Load"), "Load the selected saved build into the editor.")
+  ui.btnSave = UI.tip(button(r, "Save"), "Save this build to custom_npc.json.")
   ui.btnDel = button(r, "Delete")
   ui.btnNew = button(r, "New")
 
-  -- row 2: AI, level, hp
-  r = newRow(f, 44)
+  -- AI, level, hp, stats
+  g = UI.group(f, "AI and stats", 10, 112, 960, 86)
+  r = newRow(g, 4); r.x = 12
   label(r, "AI (NPC row):")
-  ui.aiSearch = edit(r, "", 80)
+  ui.aiSearch = UI.tip(edit(r, "", 80), "Type words to filter the AI list.")
   ui.ai = combo(r, 300)
   pcall(function() ui.ai.DropDownCount = 24 end)
   label(r, "Level:")
@@ -3455,10 +3570,8 @@ function CN.openBuilder()
   label(r, "HP x")
   ui.hp = edit(r, 1, 50)
   label(r, "NPC id (override):")
-  ui.npcId = edit(r, "", 90)
-
-  -- row 3: stats
-  r = newRow(f, 78)
+  ui.npcId = UI.tip(edit(r, "", 90), "An exact NpcParam id. It wins over the AI picked in the list.")
+  r = newRow(g, 36); r.x = 12
   label(r, "Stats:")
   ui.stat = {}
   for _, st in ipairs(CN.STATS) do
@@ -3468,69 +3581,80 @@ function CN.openBuilder()
   label(r, "Team ID:")
   ui.team = edit(r, "", 44)
 
-  r = newRow(f, 108)
-  label(r, "Pick a slot on the left, search on the right, then double-click an entry (or press Set slot).   Blank level / stats = keep the AI row's own.", true)
+  local hint = createLabel(f)
+  hint.Caption = "Pick a slot on the left, search on the right, then double-click an entry (or press Set slot).   Blank level / stats = keep the AI row's own."
+  hint.Left, hint.Top = 14, 202
+  try(function() hint.Font.Color = COL_DIM end)
 
-  -- slots list
-  ui.slots = createListView(f)
+  -- slots list (left)
+  g = UI.group(f, "Equipment slots", 10, 222, 480, 372)
+  ui.slots = createListView(g)
   try(function() ui.slots.ViewStyle = "vsReport" end)
   try(function() ui.slots.RowSelect = true end)
   try(function() ui.slots.GridLines = true end)
   try(function() ui.slots.ReadOnly = true end)
   try(function() ui.slots.HideSelection = false end)
   try(function() ui.slots.MultiSelect = false end)
-  ui.slots.Left, ui.slots.Top, ui.slots.Width, ui.slots.Height = 10, 136, 470, 420
+  ui.slots.Left, ui.slots.Top, ui.slots.Width, ui.slots.Height = 8, 2, 462, 344
   for _, c in ipairs({ { "Slot", 90 }, { "Item", 200 }, { "ID", 62 }, { "Ash of War", 110 } }) do
     try(function() local col = ui.slots.Columns.add(); col.Caption = c[1]; col.Width = c[2] end)
   end
 
   -- picker (right)
-  r = newRow(f, 136); r.x = 500
+  g = UI.group(f, "Pick an item", 500, 222, 470, 372)
+  r = newRow(g, 4); r.x = 10
   label(r, "Search:")
-  ui.search = edit(r, "", 190)
-  ui.cat = combo(r, 150)
-  ui.list = createListBox(f)
-  ui.list.Left, ui.list.Top, ui.list.Width, ui.list.Height = 500, 170, 430, 300
-  r = newRow(f, 478); r.x = 500
+  ui.search = edit(r, "", 170)
+  ui.cat = combo(r, 160)
+  ui.list = createListBox(g)
+  ui.list.Left, ui.list.Top, ui.list.Width, ui.list.Height = 10, 38, 446, 178
+  r = newRow(g, 222); r.x = 10
   label(r, "Upgrade +")
   ui.up = edit(r, 0, 38)
   label(r, "Count")
   ui.count = edit(r, 1, 38)
   ui.btnSet = button(r, "Set slot", 90, true)
   ui.btnClear = button(r, "Clear slot")
-  r = newRow(f, 514); r.x = 500
+  r = newRow(g, 256); r.x = 10
   label(r, "Custom ID:")
-  ui.cid = edit(r, "", 110)
+  ui.cid = UI.tip(edit(r, "", 110), "A game id, used exactly as typed.")
   ui.btnCid = button(r, "Set ID")
   ui.btnClearAll = button(r, "Clear all slots")
-  r = newRow(f, 544); r.x = 500
+  r = newRow(g, 290); r.x = 10
   ui.btnClearAsh = button(r, "Clear Ash of War")
-  ui.btnAshDbg = button(r, "Ash debug")
-  label(r, "(weapon / shield slots: pick the 'Ashes of War' list above)", true)
-  r = newRow(f, 562); r.x = 500
-  label(r, "Weapons: base id + upgrade (somber max +10).  Custom ID is used exactly as typed.", true)
+  ui.btnAshDbg = UI.tip(button(r, "Ash debug"), "Shows what the game's weapon rows really contain.")
+  local h1 = createLabel(g)
+  h1.Caption = "Weapons: base id + upgrade (somber max +10). Custom ID = as typed."
+  h1.Left, h1.Top = 10, 322
+  try(function() h1.Font.Color = COL_DIM end)
+  local h2 = createLabel(g)
+  h2.Caption = "Ash of War: select a weapon/shield slot, then the 'Ashes of War' list."
+  h2.Left, h2.Top = 10, 337
+  try(function() h2.Font.Color = COL_DIM end)
 
   -- files
-  r = newRow(f, 580)
+  g = UI.group(f, "Game files", 10, 598, 960, 72)
+  r = newRow(g, 4); r.x = 12
   label(r, "Folder:")
-  ui.folder = edit(r, CN.folder or "", 520)
+  ui.folder = edit(r, CN.folder or "", 560)
   ui.btnReload = button(r, "Reload files")
-  ui.btnRestore = button(r, "Restore game rows")
-  ui.files = createLabel(f)
-  ui.files.Left, ui.files.Top = 14, 614
+  ui.btnRestore = UI.tip(button(r, "Restore game rows"), "Puts every game row this tool borrowed back to its original value.")
+  ui.files = createLabel(g)
+  ui.files.Left, ui.files.Top = 12, 36
   ui.files.Caption = ""
   try(function() ui.files.Font.Color = COL_DIM end)
 
   -- summon
-  r = newRow(f, 636)
-  label(r, "Summon this build:")
+  g = UI.group(f, "Summon this build", 10, 674, 960, 58)
+  r = newRow(g, 4); r.x = 12
   ui.sAlly = button(r, "ALLY", 150, true, 32)
   ui.sEnemy = button(r, "ENEMY", 150, true, 32)
   ui.sIndep = button(r, "INDEPENDENT", 170, true, 32)
+  r.y = r.y + 2
   label(r, "uses Count / Distance / Invincible from the main window", true)
 
   ui.status = createLabel(f)
-  ui.status.Left, ui.status.Top = 14, 680
+  ui.status.Left, ui.status.Top = 14, 738
   ui.status.Caption = ""
 
   --------------------------------------------------------------- behaviour
@@ -3870,7 +3994,7 @@ local timer = createTimer(nil, false)
 timer.Interval = 100
 timer.OnTimer = function()
   S.tick = S.tick + 1
-  if S.tick % 5 == 0 then pcall(installSafeGetPtr) end
+  if S.tick % 5 == 0 then pcall(installSafeGetPtr); pcall(UI.refreshChip) end
   local ok, err = pcall(function()
     if S.spawning then step() end
     if #S.summons > 0 then monitor(); applyTeams() end
@@ -3906,4 +4030,5 @@ if #S.catalog > 0 and #S.shown == 0 then refreshCombo() end
 showTab(1)
 relayout()
 updateList()
+pcall(UI.refreshChip)
 setStatus("Pick a character and press SUMMON ALLY / ENEMY / INDEPENDENT. Be in the game world with the table's [ Enable ] ticked.")
