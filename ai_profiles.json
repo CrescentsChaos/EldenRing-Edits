@@ -1,0 +1,20 @@
+[
+  {"name": "Battlemage Hugues", "param": 137040000, "role": "hybrid"},
+  {"name": "Glintstone Sorcerer", "param": 137021000, "role": "caster"},
+  {"name": "Noble Sorcerer", "param": 143002000, "role": "caster"},
+  {"name": "Page", "param": 137030000, "role": "caster"},
+  {"name": "Perfumer Tricia", "param": 137011000, "role": "caster"},
+  {"name": "Finger Maiden Therolina Puppet", "param": 100000040, "role": "caster"},
+  {"name": "Banished Knight Oleg", "param": 130101000, "role": "melee"},
+  {"name": "Banished Knight Engvall", "param": 130102000, "role": "melee"},
+  {"name": "Nepheli Loux Puppet", "param": 100000020, "role": "melee"},
+  {"name": "Dung Eater Puppet", "param": 100000030, "role": "melee"},
+  {"name": "Jarwight Puppet", "param": 100000060, "role": "melee"},
+  {"name": "Kaiden Sellsword", "param": 140500000, "role": "melee"},
+  {"name": "Cleanrot Knight Finlay", "param": 138001000, "role": "melee"},
+  {"name": "Redmane Knight Ogha", "param": 143542000, "role": "melee"},
+  {"name": "Black Knife Tiche", "param": 121000000, "role": "melee"},
+  {"name": "Greatshield Soldier", "param": 170001000, "role": "shield"},
+  {"name": "Archer", "param": 170002000, "role": "ranged"},
+  {"name": "Dolores the Sleeping Arrow", "param": 100000050, "role": "ranged"}
+]

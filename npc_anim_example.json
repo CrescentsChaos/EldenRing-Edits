@@ -1,0 +1,22 @@
+{
+  "Messmer the Impaler": {
+    "param": 53100000,
+    "think": 53100000,
+    "chr": "c5310",
+    "phase2": {
+      "param": 53101000,
+      "think": 53101000,
+      "chr": "c5310",
+      "anim": { "stuck": [], "play": [], "delay": 2 },
+      "with": [
+        {
+          "name": "Messmer's Serpent",
+          "param": 54100000,
+          "think": 54100000,
+          "chr": "c5410",
+          "anim": { "stuck": [], "play": [] }
+        }
+      ]
+    }
+  }
+}
