@@ -1,0 +1,4 @@
+# one summon per line:  mode: name  [xCOPIES]  [*HP multiplier]
+ally: Blaidd
+enemy: Crucible Knight x2 *1.5
+indep: c4760:47600000

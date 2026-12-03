@@ -1,0 +1,1107 @@
+using System.Globalization;
+using System.Text;
+
+namespace ERNPCedits;
+
+internal sealed class EngineOptions
+{
+    public double AllyTeam = 47, IndepTeam = 29;
+    public double? EnemyTeam;
+    public bool Follow = true;
+    public double FollowDist = 30;
+    public bool AutoRev;
+    public double AutoRevSec = 5;
+    public bool Phase = true;
+    public bool Ignore;
+}
+
+internal sealed class JobOpts
+{
+    public double Dist = 8;
+    public double Ang;
+    public bool God;
+    public double? HpMult;
+    public double? Team;
+}
+
+internal sealed class AnimEntry { public int Id; public int T; public bool Forced; }
+
+internal sealed class AnimState
+{
+    public int Born, Since, Idx;
+    public List<AnimEntry> Log = new List<AnimEntry>();
+    public AnimSpec List;
+    public int? Last;
+    public int? Playing;
+    public int PlayAt;
+    public bool Started;
+    public float[] Ref;
+}
+
+internal sealed class SummonJob
+{
+    public string Id;
+    public int ChrNum;
+    public int Param;
+    public int Think;
+    public Build Custom;
+    public int? Init, Entity, Talk;
+    public string Name;
+    public string Mode;
+    public double? HpMult;
+    public Mult Mult;
+    public bool God;
+    public AnimSpec Anim;
+    public Phase2 Phase2;
+    public double? Team;
+    public List<NpcEntry> With;
+    public double Dist = 8;
+    public double Ang;
+    public bool Companion;
+    public SummonJob OwnerJob;
+    public Fighter Row;
+    public Fighter OwnerF;
+    public Fighter Replace;
+    public double? Ax, Ay, Az;
+    public string Kind;
+
+    public SummonJob CopyJob()
+    {
+        SummonJob n = (SummonJob)MemberwiseClone();
+        n.Replace = null; n.Ax = null; n.Ay = null; n.Az = null; n.Kind = null;
+        return n;
+    }
+}
+
+internal sealed class Fighter
+{
+    public long Chr;
+    public int? Handle;
+    public int Orig;
+    public string Mode;
+    public string Id, Name;
+    public SummonJob Job, Cur;
+    public int Phase = 1;
+    public double? HpMult;
+    public Mult Mult;
+    public bool God;
+    public bool Companion;
+    public double? Team;                         // a team id typed for this character wins over its side
+    public Fighter Owner;
+    public bool Seen;
+    public int DeadTicks;
+    public int? DeadAt;
+    public bool Pending;
+    public float[] LastPos;
+    public int? BaseMaxHp;
+    public int? HpTarget;
+    public int HpFix;
+    public Dictionary<string, double> StatBase;
+    public int StatFix;
+    public AnimState An;
+    public int? BarEntity;                       // entity id this character was given for the boss bar
+    public int BarAt;                            // tick at which the bar is shown (0 = nothing pending)
+}
+
+internal sealed class SpawnCur
+{
+    public SummonJob Job;
+    public double Ex, Ey, Ez;
+    public int Ticks;
+}
+
+/// <summary>Port of summoner.lua's runtime: the summon list, the spawn queue / state machine (step), the 100 ms monitor,
+/// teams, HP and stat multipliers, follow, revive / phase 2 chaining, provoke and the stuck-animation rescue.
+/// Everything runs on the window's 100 ms timer (Tick), exactly like the script's timer.</summary>
+internal sealed class Engine
+{
+    // ---- constants (K.*)
+    public bool BossBarOn;                              // main window: "Show boss health bar on summons"
+    BossBar bar;
+    int nextEntity = 1;
+    public BossBar Bar { get { if (bar == null) bar = new BossBar(G); return bar; } }
+    public const int MAX_COPIES = 10;
+    public const double DEFAULT_DIST = 8;
+    public const int FOLLOW_RING = 4;
+    public const int LURE_TICKS = 40;
+    public const int LURE_GAP = 3;
+    public const int SPAWN_WAIT_TICKS = 80;
+    public const int COMPANION_SPACING = 4;
+    public const int DEATH_CONFIRM_TICKS = 5;
+    public const int HPFIX_TICKS = 30;
+    public const int TEAM_ALLY = 47, TEAM_INDEP = 29, TEAM_ENEMY = 6;
+    const int ANIM_STUCK_TICKS = 25, ANIM_WATCH_TICKS = 300, ANIM_PLAY_TICKS = 40, ANIM_LOG_TICKS = 900, ANIM_LOG_MAX = 120;
+    static readonly HashSet<int> Friendly = new HashSet<int> { 1, 2, 8, 12, 14, 15, 19, 20, 26, 28, 29, 47 };
+
+    public readonly World W;
+    public readonly Game G;
+    public readonly Offsets O;
+    public readonly ParamTables Prm;
+    public readonly Catalog Cat;
+    public readonly CustomNpc CN;
+    public readonly LockOnHook Hook;
+    public readonly EngineOptions Opt = new EngineOptions();
+
+    public Action<string, string> StatusCb;
+    public Action ListCb;
+
+    // ---- S.*
+    public List<Fighter> Summons = new List<Fighter>();
+    public List<SummonJob> Jobs = new List<SummonJob>();
+    public SpawnCur Current;
+    public bool Spawning;
+    public int TickCount;
+    public int LureUntil;
+    int ring;
+    readonly Dictionary<long, int?> claimed = new Dictionary<long, int?>();
+    bool errShown;
+
+    Dictionary<int, long> npcRows, thinkRows;
+
+    public Engine(World w, ParamTables prm, Catalog cat, CustomNpc cn, LockOnHook hook)
+    {
+        W = w; G = w.G; O = w.O; Prm = prm; Cat = cat; CN = cn; Hook = hook;
+    }
+
+    void SetStatus(string msg, string kind) { if (StatusCb != null) StatusCb(msg, kind); }
+    void UpdateList() { if (ListCb != null) ListCb(); }
+
+    // ---------------------------------------------------------------- timer body
+    public void Tick()
+    {
+        TickCount++;
+        try
+        {
+            if (Spawning) Step();
+            if (Summons.Count > 0) { Monitor(); ApplyTeams(); BarTick(); }
+            if (TickCount < LureUntil && TickCount % 5 == 0) LureStep();
+        }
+        catch (Exception ex)
+        {
+            if (!errShown) { errShown = true; SetStatus("Internal error: " + ex.Message, "bad"); }
+        }
+    }
+
+    void BarTick()
+    {
+        foreach (Fighter f in Summons)
+        {
+            if (f.BarAt == 0 || TickCount < f.BarAt) continue;
+            f.BarAt = 0;
+            if (!f.BarEntity.HasValue) continue;
+            string err;
+            if (Bar.Show(f.BarEntity.Value, 0, out err)) SetStatus(SummonLabel(f) + ": boss health bar requested.", "good");
+            else SetStatus("Boss health bar: " + err, "bad");
+        }
+    }
+
+    void BarHide(Fighter f)
+    {
+        if (f == null || !f.BarEntity.HasValue) return;
+        f.BarEntity = null; f.BarAt = 0;
+        string err;
+        try { Bar.Hide(out err); } catch (Exception) { }
+    }
+
+    public int QueueLength { get { return Jobs.Count + (Current != null ? 1 : 0); } }
+
+    // ---------------------------------------------------------------- live NpcParam variants
+    public void ResetParamCache() { npcRows = null; thinkRows = null; Prm.ClearCache(); }
+
+    public bool LoadParamRows()
+    {
+        if (npcRows != null) return true;
+        try
+        {
+            npcRows = Prm.Rows(6);       // NpcParam
+            thinkRows = Prm.Rows(9);     // NpcThinkParam
+        }
+        catch (Exception) { }
+        return npcRows != null;
+    }
+
+    public Dictionary<int, long> NpcRows { get { return npcRows; } }
+
+    public sealed class RowInfoData { public int Id, Hp, Fx, Soul; }
+
+    /// <summary>HP / SpEffect count / souls of one NpcParam row (null if the row does not exist).</summary>
+    public RowInfoData RowInfo(int id)
+    {
+        if (!LoadParamRows()) return null;
+        long a;
+        if (!npcRows.TryGetValue(id, out a)) return null;
+        int fx = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            int? v = G.ReadI32(a + 0x4C + 4 * i);
+            if (v.HasValue && v.Value > 0) fx++;
+        }
+        return new RowInfoData { Id = id, Hp = G.ReadI32(a + 0x24) ?? 0, Fx = fx, Soul = G.ReadI32(a + 0x2C) ?? 0 };
+    }
+
+    /// <summary>A think row that really exists, so a variant never ends up with no AI.</summary>
+    public int ResolveThink(int param, int baseId)
+    {
+        if (thinkRows == null) return param;
+        if (thinkRows.ContainsKey(param)) return param;
+        if (thinkRows.ContainsKey(baseId)) return baseId;
+        return param;
+    }
+
+    // ---------------------------------------------------------------- basics
+    public bool Alive(Fighter f)
+    {
+        if (!W.LooksLikeChr(f.Chr)) return false;
+        if (f.Handle.HasValue && W.Handle(f.Chr) != f.Handle) return false;      // address reused by another character
+        int h, m;
+        return W.Hp(f.Chr, out h, out m) && h > 0;
+    }
+
+    public int ClampTeam(double v)
+    {
+        int n = (int)Math.Floor(v);
+        if (n < 0) n = 0;
+        if (n > O.MaxTeamValue) n = O.MaxTeamValue;
+        return n;
+    }
+
+    public string SummonLabel(Fighter f)
+    {
+        SummonJob cj = f.Cur ?? f.Job;
+        string tag = cj != null && cj.Param != 0 ? "  #" + cj.Param : "";
+        if (f.Name != null && f.Id != null && f.Name != f.Id) return f.Name + " (" + f.Id + ")" + tag;
+        return (f.Name ?? f.Id ?? "?") + tag;
+    }
+
+    // ---------------------------------------------------------------- AI target / flags / HP
+    long AiTargetAddr(long chr)               // the table's "Target HandleID": [[[chr+0x570]+0xC0]+0xC950]+0x320
+    {
+        long p = G.ReadPtr(chr + 0x570); if (p == 0) return 0;
+        p = G.ReadPtr(p + 0xC0); if (p == 0) return 0;
+        p = G.ReadPtr(p + 0xC950); if (p == 0) return 0;
+        return p + 0x320;
+    }
+
+    void ClearTarget(long chr) { long a = AiTargetAddr(chr); if (a != 0) G.WriteI32(a, -1); }
+
+    bool TargetsPlayer(long chr, int? myHandle)
+    {
+        long a = AiTargetAddr(chr);
+        if (a == 0 || !myHandle.HasValue) return false;
+        return G.ReadI32(a) == myHandle;
+    }
+
+    public bool SetGod(long chr, bool on)                 // NoDead + NoDamage on the data module
+    {
+        long d = W.ChrData(chr); if (d == 0) return false;
+        byte? b = G.ReadU8(d + O.Flags); if (!b.HasValue) return false;
+        int v = b.Value;
+        v = on ? (v | 0x03) : (v & 0xFC);
+        G.WriteU8(d + O.Flags, (byte)(v & 0xFF));
+        return true;
+    }
+
+    public bool HealOne(Fighter f)
+    {
+        long d = W.ChrData(f.Chr); if (d == 0) return false;
+        int[][] pairs = new int[][] { new int[] { O.MaxHp, O.Hp }, new int[] { O.MaxFp, O.Fp }, new int[] { O.MaxSp, O.Sp } };
+        foreach (int[] p in pairs)
+        {
+            int? mx = G.ReadI32(d + p[0]);
+            if (mx.HasValue && mx.Value > 0) G.WriteI32(d + p[1], mx.Value);
+        }
+        return true;
+    }
+
+    public bool ApplyHpScale(Fighter f, bool keepRatio)
+    {
+        long d = W.ChrData(f.Chr); if (d == 0) return false;
+        int? mh = G.ReadI32(d + O.MaxHp);
+        if (!mh.HasValue || mh.Value <= 0) return false;
+        if (!f.BaseMaxHp.HasValue) f.BaseMaxHp = mh.Value;
+        double m = f.HpMult ?? 1;
+        if (m <= 0) m = 1;
+        if (Math.Abs(m - 1) < 0.001 && !f.HpTarget.HasValue) return true;
+        long nh = (long)Math.Floor(f.BaseMaxHp.Value * m + 0.5);
+        if (nh > 2000000000L) nh = 2000000000L;
+        if (nh < 1) nh = 1;
+        int? cur = G.ReadI32(d + O.Hp);
+        long newHp = nh;
+        if (keepRatio && cur.HasValue && cur.Value > 0)
+            newHp = Math.Max(1L, (long)Math.Floor(nh * Math.Min(1.0, (double)cur.Value / mh.Value) + 0.5));
+        f.HpTarget = (int)nh; f.HpFix = HPFIX_TICKS;
+        G.WriteI32(d + O.MaxHp, (int)nh); G.WriteI32(d + O.Hp, (int)newHp);
+        foreach (int off in new int[] { 0x140, 0x144 })
+        {
+            int? b = G.ReadI32(d + off);
+            if (b.HasValue && b.Value > 0) G.WriteI32(d + off, (int)nh);
+        }
+        return true;
+    }
+
+    void EnforceHp(Fighter f)                    // the game can recompute max HP right after a spawn
+    {
+        long d = W.ChrData(f.Chr); if (d == 0) return;
+        int? mh = G.ReadI32(d + O.MaxHp);
+        if (mh.HasValue && mh.Value > 0 && f.HpTarget.HasValue && mh.Value != f.HpTarget.Value)
+        {
+            int cur = G.ReadI32(d + O.Hp) ?? 0;
+            G.WriteI32(d + O.MaxHp, f.HpTarget.Value);
+            if (cur >= mh.Value) G.WriteI32(d + O.Hp, f.HpTarget.Value);
+        }
+    }
+
+    void IntStat(Fighter f, long d, string key, int offMax, int offCur, double? mult, bool reassert)
+    {
+        if (!mult.HasValue) return;
+        int? mx = G.ReadI32(d + offMax);
+        if (!mx.HasValue || mx.Value <= 0) return;
+        if (!f.StatBase.ContainsKey(key)) f.StatBase[key] = mx.Value;
+        long nv = Math.Max(1L, Math.Min(2000000000L, (long)Math.Floor(f.StatBase[key] * mult.Value + 0.5)));
+        if (mx.Value != nv)
+        {
+            G.WriteI32(d + offMax, (int)nv);
+            if (!reassert) G.WriteI32(d + offCur, (int)nv);
+            int? cur = G.ReadI32(d + offCur);
+            if (reassert && cur.HasValue && cur.Value >= mx.Value) G.WriteI32(d + offCur, (int)nv);
+        }
+    }
+
+    void StatScale(Fighter f, bool reassert)     // FP / stamina / poise multipliers from npc.json
+    {
+        Mult m = f.Mult;
+        if (m == null || !(m.Fp.HasValue || m.Sp.HasValue || m.Poise.HasValue)) return;
+        long d = W.ChrData(f.Chr); if (d == 0) return;
+        if (f.StatBase == null) f.StatBase = new Dictionary<string, double>();
+        IntStat(f, d, "fp", O.MaxFp, O.Fp, m.Fp, reassert);
+        IntStat(f, d, "sp", O.MaxSp, O.Sp, m.Sp, reassert);
+        if (m.Poise.HasValue)
+        {
+            long mods = G.ReadPtr(f.Chr + O.Modules);
+            long pm = mods == 0 ? 0 : G.ReadPtr(mods + O.SuperArmor);
+            float? mx = pm == 0 ? (float?)null : G.ReadF32(pm + O.MaxPoise);
+            if (mx.HasValue && !float.IsNaN(mx.Value) && mx.Value > 0)
+            {
+                if (!f.StatBase.ContainsKey("poise")) f.StatBase["poise"] = mx.Value;
+                double nv = f.StatBase["poise"] * m.Poise.Value;
+                if (Math.Abs(mx.Value - nv) > 0.01)
+                {
+                    G.WriteF32(pm + O.MaxPoise, (float)nv);
+                    G.WriteF32(pm + O.Poise, (float)nv);
+                }
+            }
+        }
+    }
+
+    public bool KillOne(Fighter f)
+    {
+        if (!Alive(f)) return false;
+        long d = W.ChrData(f.Chr); if (d == 0) return false;
+        SetGod(f.Chr, false);
+        G.WriteI32(d + O.Hp, 0);
+        byte? b = G.ReadU8(f.Chr + 0x1C5);                        // the table's "Kill Character" flag (bit 7)
+        if (b.HasValue) G.WriteU8(f.Chr + 0x1C5, (byte)(b.Value | 0x80));
+        return true;
+    }
+
+    /// <summary>The team a character really belongs to; a character that just spawned can read team 0.</summary>
+    public int OrigTeam(long cur, int? param)
+    {
+        int? t = W.Team(cur);
+        if (t.HasValue && t.Value > 0 && t.Value <= O.MaxTeamValue) return t.Value;
+        long row;
+        if (param.HasValue && LoadParamRows() && npcRows.TryGetValue(param.Value, out row))
+        {
+            byte? nt = G.ReadU8(row + 0x133);
+            if (nt.HasValue && nt.Value > 0 && nt.Value <= O.MaxTeamValue) return nt.Value;
+        }
+        return t ?? 0;
+    }
+
+    // ---------------------------------------------------------------- teams
+    public int ModeTeam(Fighter f)
+    {
+        if (f.Team.HasValue) return ClampTeam(f.Team.Value);          // a team id typed for this character wins over its side
+        if (f.Mode == "ally") return ClampTeam(Opt.AllyTeam);
+        if (f.Mode == "indep") return ClampTeam(Opt.IndepTeam);
+        if (Opt.EnemyTeam.HasValue) return ClampTeam(Opt.EnemyTeam.Value);
+        int o = f.Orig;
+        if (o == 0 || Friendly.Contains(o)) return TEAM_ENEMY;           // friendly NPCs are turned into plain enemies
+        return o;
+    }
+
+    void ApplyTeams()
+    {
+        foreach (Fighter f in Summons)
+        {
+            if (!Alive(f)) continue;
+            int want = ModeTeam(f);
+            int? have = W.Team(f.Chr);
+            if (have != want) W.SetTeam(f.Chr, want);
+        }
+    }
+
+    public void SetMode(Fighter f, string mode)
+    {
+        f.Mode = mode; f.Team = null;
+        if (W.LooksLikeChr(f.Chr))
+        {
+            W.SetTeam(f.Chr, ModeTeam(f));
+            ClearTarget(f.Chr);                                   // make the AI choose again
+        }
+    }
+
+    public void SetTeamOf(Fighter f, double? v)
+    {
+        f.Team = v.HasValue ? (double?)ClampTeam(v.Value) : null;
+        if (W.LooksLikeChr(f.Chr))
+        {
+            W.SetTeam(f.Chr, ModeTeam(f));
+            ClearTarget(f.Chr);
+        }
+    }
+
+    /// <summary>Gives every character its own team back and forgets them.</summary>
+    public int ReleaseAll()
+    {
+        foreach (Fighter f in Summons)
+            if (W.LooksLikeChr(f.Chr)) W.SetTeam(f.Chr, f.Orig);
+        int n = Summons.Count;
+        Summons = new List<Fighter>();
+        return n;
+    }
+
+    public void CancelQueue() { Jobs = new List<SummonJob>(); Current = null; Spawning = false; }
+
+    /// <summary>Takes ONE character off the list: its own team is restored, the character itself stays in the world.</summary>
+    public void RemoveFighter(Fighter f)
+    {
+        if (W.LooksLikeChr(f.Chr) && (!f.Handle.HasValue || W.Handle(f.Chr) == f.Handle))
+        {
+            W.SetTeam(f.Chr, f.Orig);
+            AnimRelease(f.Chr);
+        }
+        for (int i = Jobs.Count - 1; i >= 0; i--)
+        {
+            SummonJob j = Jobs[i];
+            if (j.Replace == f || j.OwnerF == f) Jobs.RemoveAt(i);
+        }
+        if (Current != null && Current.Job != null && Current.Job.Replace == f) Current = null;
+        foreach (Fighter o in Summons) if (o.Owner == f) o.Owner = null;
+        BarHide(f);
+        Summons.Remove(f);
+    }
+
+    /// <summary>Dead / unloaded entries (not the ones being respawned).</summary>
+    public int ClearFallen()
+    {
+        List<Fighter> list = new List<Fighter>();
+        foreach (Fighter f in Summons) if (!f.Pending && !Alive(f)) list.Add(f);
+        foreach (Fighter f in list) RemoveFighter(f);
+        return list.Count;
+    }
+
+    public int KillAndClearAll()
+    {
+        int n = 0;
+        foreach (Fighter f in Summons) { if (KillOne(f)) n++; BarHide(f); }
+        Summons = new List<Fighter>();
+        Jobs = new List<SummonJob>(); Current = null; Spawning = false;
+        return n;
+    }
+
+    // ---------------------------------------------------------------- jobs
+    public SummonJob JobFrom(NpcEntry t, string mode, JobOpts o)
+    {
+        int chrNum = t.ChrNum ?? (Npcs.IsNine(t.Param) ? 0 : t.Param / 10000);
+        int thinkIn = t.Think != 0 ? t.Think : t.Param;
+        int think = ResolveThink(thinkIn, chrNum * 10000);
+        Mult mult = t.Mult;
+        double? hpm = o.HpMult;
+        if ((!hpm.HasValue || Math.Abs(hpm.Value - 1) < 0.001) && mult != null && mult.Hp.HasValue) hpm = mult.Hp;
+        SummonJob j = new SummonJob();
+        j.Id = Npcs.ChrStr(chrNum); j.ChrNum = chrNum; j.Param = t.Param; j.Think = think; j.Custom = t.Custom;
+        j.Init = t.Init; j.Entity = t.Entity; j.Talk = t.Talk;
+        j.Name = t.Name ?? Npcs.ChrStr(chrNum);
+        j.Mode = mode; j.HpMult = hpm; j.Mult = mult; j.God = o.God; j.Anim = t.Anim; j.Phase2 = t.Phase2; j.Team = o.Team;
+        j.With = t.With; j.Dist = o.Dist; j.Ang = o.Ang;
+        return j;
+    }
+
+    SummonJob CompanionJob(NpcEntry w, string mode, string ownerName, JobOpts o, double ang)
+    {
+        if (w == null || w.Param == 0) return null;
+        int chrNum = w.ChrNum ?? (Npcs.IsNine(w.Param) ? 0 : w.Param / 10000);
+        if (Npcs.IsBlocked(chrNum)) return null;
+        NpcEntry t = new NpcEntry();
+        t.Name = w.Name ?? (ownerName + " companion");
+        t.Param = w.Param; t.Think = w.Think; t.ChrNum = chrNum;
+        t.Init = w.Init; t.Entity = w.Entity; t.Talk = w.Talk; t.Mult = w.Mult; t.Anim = w.Anim;
+        JobOpts oo = new JobOpts();
+        oo.Dist = o.Dist; oo.Ang = ang; oo.God = o.God; oo.Team = o.Team;
+        oo.HpMult = (w.Mult != null) ? w.Mult.Hp : null;
+        SummonJob j = JobFrom(t, mode, oo);
+        j.Companion = true;
+        return j;
+    }
+
+    public bool EnsureSpawner()
+    {
+        if (W.WorldChrMan == 0)
+        {
+            SetStatus("WorldChrMan not found. Start Elden Ring (offline, EAC off) and load into the game world first.", "bad");
+            return false;
+        }
+        return true;
+    }
+
+    /// <summary>Queue `count` copies of template t in the given mode, on a ring around the player.</summary>
+    public void QueueSummon(NpcEntry t, string mode, int count, JobOpts o)
+    {
+        count = Math.Max(1, Math.Min(MAX_COPIES, count));
+        LoadParamRows();
+        ring++;
+        double baseAng = ring * 0.9;
+        for (int i = 1; i <= count; i++)
+        {
+            double ang = baseAng + (i - 1) * 2 * Math.PI / count;
+            JobOpts oo = new JobOpts();
+            oo.Dist = o.Dist; oo.Ang = ang; oo.God = o.God; oo.HpMult = o.HpMult; oo.Team = o.Team;
+            SummonJob bossJob = JobFrom(t, mode, oo);
+            Jobs.Add(bossJob);
+            if (t.With != null)
+            {
+                int ci = 0;
+                foreach (NpcEntry w in t.With)
+                {
+                    ci++;
+                    SummonJob cj = CompanionJob(w, mode, t.Name, oo, ang + 0.3 * ci);
+                    if (cj != null) { cj.OwnerJob = bossJob; Jobs.Add(cj); }
+                }
+            }
+        }
+        Spawning = true;
+    }
+
+    // ---------------------------------------------------------------- spawn state machine (from Boss Brawl)
+    bool WriteJob(SummonJob j, out double ex, out double ey, out double ez)
+    {
+        ex = ey = ez = 0;
+        if (W.SpawnStruct == 0) return false;
+        if (BossBarOn && !j.Companion && !j.Entity.HasValue) j.Entity = BossBar.ENTITY_BASE + (nextEntity++);
+        if (j.Custom != null)
+        {
+            string err; int? npcSlot;
+            int? slot = CN.Apply(j.Custom, out err, out npcSlot);
+            if (!slot.HasValue) { CN.LastErr = err; return false; }
+            j.Init = slot;                                         // this build's CharaInit row
+            if (npcSlot.HasValue) j.Param = npcSlot.Value;         // this build's own NpcParam row (own name text)
+        }
+        return W.WriteSpawn(j.Id, j.Param, j.Think != 0 ? j.Think : j.Param, j.Init, j.Entity, j.Talk,
+                            j.Dist, j.Ang, j.Ax.HasValue, j.Ax ?? 0, j.Ay ?? 0, j.Az ?? 0, out ex, out ey, out ez);
+    }
+
+    bool IsClaimed(long c)
+    {
+        int? hc = W.Handle(c);
+        foreach (Fighter f in Summons)
+            if (f.Chr == c && (!f.Handle.HasValue || f.Handle == hc)) return true;
+        int? h;
+        if (!claimed.TryGetValue(c, out h)) return false;
+        if (!h.HasValue) return true;
+        return h == hc;
+    }
+
+    public void Claim(long chr)
+    {
+        int? h = W.Handle(chr);
+        claimed[chr] = h;
+    }
+
+    // ---------------------------------------------------------------- animations
+    long AnimAddr(long chr, int o0, int o1)
+    {
+        long mods = G.ReadPtr(chr + O.Modules);
+        long m = mods == 0 ? 0 : G.ReadPtr(mods + o0);
+        return m == 0 ? 0 : m + o1;
+    }
+
+    public int? AnimCur(long chr)                      // id of the animation that is playing now (null if unreadable)
+    {
+        long a = AnimAddr(chr, 0x18, 0x40);
+        return a == 0 ? (int?)null : G.ReadI32(a);
+    }
+
+    public bool AnimPlay(long chr, int id)             // force an animation through the table's "Animation Override"
+    {
+        long a = AnimAddr(chr, 0x58, 0x18);
+        if (a == 0) return false;
+        G.WriteI32(a, id);
+        return true;
+    }
+
+    public void AnimRelease(long chr)
+    {
+        long a = AnimAddr(chr, 0x58, 0x18);
+        if (a != 0) G.WriteI32(a, -1);
+    }
+
+    void AnimRegister(Fighter f, SummonJob j)
+    {
+        AnimState a = new AnimState();
+        a.Born = TickCount; a.Since = TickCount; a.Idx = 0;
+        a.List = j != null ? j.Anim : null;
+        f.An = a;
+    }
+
+    void AnimTick(Fighter f)
+    {
+        AnimState a = f.An;
+        if (a == null) return;
+        int? curN = AnimCur(f.Chr);
+        if (!curN.HasValue) return;
+        int cur = curN.Value;
+        int tick = TickCount;
+        if (!a.Last.HasValue || cur != a.Last.Value)
+        {
+            a.Last = cur; a.Since = tick;
+            if (a.Log.Count < ANIM_LOG_MAX && tick - a.Born <= ANIM_LOG_TICKS)
+                a.Log.Add(new AnimEntry { Id = cur, T = tick - a.Born, Forced = a.Playing.HasValue && a.Playing.Value == cur });
+        }
+        if (a.Playing.HasValue)
+        {
+            if (cur == a.Playing.Value) a.Started = true;
+            if ((a.Started && cur != a.Playing.Value) || tick - a.PlayAt >= ANIM_PLAY_TICKS)
+            {
+                AnimRelease(f.Chr);
+                a.Playing = null; a.Started = false; a.Since = tick;
+            }
+            return;
+        }
+        AnimSpec spec = a.List;
+        if (spec == null || a.Idx >= spec.List.Count) return;
+        int age = tick - a.Born;
+        if (age > ANIM_WATCH_TICKS || age < spec.Delay * 10) return;
+        bool stuck;
+        if (spec.Stuck != null) stuck = spec.Stuck.Contains(cur);
+        else
+        {
+            if (tick % 5 == 0)
+            {
+                float x, y, z;
+                if (W.GetPos(f.Chr, out x, out y, out z))
+                {
+                    float[] r = a.Ref;
+                    if (r != null && (x - r[0]) * (x - r[0]) + (z - r[2]) * (z - r[2]) > 0.0625) a.Since = tick;
+                    a.Ref = new float[] { x, y, z };
+                }
+            }
+            stuck = tick - a.Since >= ANIM_STUCK_TICKS;
+        }
+        if (!stuck) return;
+        int id = spec.List[a.Idx];
+        if (AnimPlay(f.Chr, id))
+        {
+            a.Idx++;
+            a.Playing = id; a.PlayAt = tick; a.Started = false;
+            SetStatus(string.Format("{0} looked stuck (animation {1}): playing animation {2}  ({3}/{4}).",
+                SummonLabel(f), cur, id, a.Idx, spec.List.Count), null);
+        }
+    }
+
+    public string AnimReport()
+    {
+        List<string> o = new List<string>();
+        int i = 0;
+        foreach (Fighter f in Summons)
+        {
+            i++;
+            AnimState a = f.An;
+            o.Add(i + ". " + SummonLabel(f) + (f.Companion ? "   [companion]" : "") + (Alive(f) ? "" : "   (not alive)"));
+            if (a != null && a.Log.Count > 0)
+            {
+                List<string> seq = new List<string>();
+                foreach (AnimEntry e in a.Log)
+                    seq.Add(e.Id + "@" + (e.T / 10.0).ToString("F1", CultureInfo.InvariantCulture) + "s" + (e.Forced ? "*" : ""));
+                o.Add("     animations seen (id@seconds after it appeared, * = forced by this script):");
+                o.Add("     " + string.Join("  ", seq));
+                o.Add(string.Format("     the first one, {0}, is normally the spawn animation  ->  \"stuck\": [{0}]", a.Log[0].Id));
+            }
+            else o.Add("     (nothing recorded yet)");
+            o.Add("");
+        }
+        if (o.Count == 0) o.Add("No summons yet.");
+        return string.Join("\n", o);
+    }
+
+    /// <summary>"Play on selected": force an animation and let the monitor release it.</summary>
+    public bool PlayOn(Fighter f, int id)
+    {
+        if (!AnimPlay(f.Chr, id)) return false;
+        if (f.An == null)
+        {
+            f.An = new AnimState();
+            f.An.Born = TickCount; f.An.Since = TickCount;
+        }
+        f.An.Playing = id; f.An.PlayAt = TickCount; f.An.Started = false;
+        return true;
+    }
+
+    public int ReleaseAnims(Fighter only)
+    {
+        int n = 0;
+        List<Fighter> list = new List<Fighter>();
+        if (only != null) list.Add(only); else list.AddRange(Summons);
+        foreach (Fighter f in list)
+            if (W.LooksLikeChr(f.Chr))
+            {
+                AnimRelease(f.Chr);
+                if (f.An != null) { f.An.Playing = null; f.An.Started = false; }
+                n++;
+            }
+        return n;
+    }
+
+    // ---------------------------------------------------------------- registering a spawned character
+    Fighter RegisterSummon(long cur, SummonJob j)
+    {
+        Fighter f = j.Replace;
+        if (f != null)                                      // revive / phase 2: same list row, new character
+        {
+            f.Chr = cur; f.Orig = OrigTeam(cur, j.Param); f.Pending = false;
+            f.Seen = false; f.DeadTicks = 0; f.DeadAt = null;
+            f.BaseMaxHp = null; f.HpTarget = null; f.StatBase = null;
+            f.HpMult = j.HpMult; f.Mult = j.Mult; f.God = j.God; f.Team = j.Team;
+            if (j.Kind == "phase")
+            {
+                f.Cur = j; f.Phase = f.Phase + 1; f.Id = j.Id; f.Name = j.Name;
+            }
+            else
+            {
+                f.Cur = f.Job; f.Phase = 1;
+                if (f.Job != null) { f.Id = f.Job.Id; f.Name = f.Job.Name; }
+            }
+        }
+        else
+        {
+            f = new Fighter();
+            f.Chr = cur; f.Orig = OrigTeam(cur, j.Param); f.Mode = j.Mode; f.Id = j.Id; f.Name = j.Name; f.Job = j; f.Cur = j;
+            f.Phase = 1; f.HpMult = j.HpMult; f.Mult = j.Mult; f.God = j.God; f.Companion = j.Companion; f.Team = j.Team;
+            f.Owner = j.OwnerF ?? (j.OwnerJob != null ? j.OwnerJob.Row : null);
+            Summons.Add(f);
+        }
+        f.Handle = W.Handle(cur);
+        j.Row = f;
+        AnimRegister(f, j);
+        claimed[cur] = f.Handle;
+        W.SetTeam(cur, ModeTeam(f));                        // the side is set the moment it appears
+        ApplyHpScale(f, false);
+        StatScale(f, false); f.StatFix = HPFIX_TICKS;
+        if (f.God) SetGod(cur, true);
+        if (BossBarOn && j.Entity.HasValue && j.Entity.Value >= BossBar.ENTITY_BASE && !j.Companion) { f.BarEntity = j.Entity; f.BarAt = TickCount + 5; }
+        return f;
+    }
+
+    void Step()
+    {
+        if (Current == null)
+        {
+            SummonJob j = Jobs.Count > 0 ? Jobs[0] : null;
+            if (j == null)
+            {
+                Spawning = false;
+                UpdateList();
+                return;
+            }
+            Jobs.RemoveAt(0);
+            W.Poll();
+            double ex, ey, ez;
+            bool okw = WriteJob(j, out ex, out ey, out ez);
+            if (!okw)
+            {
+                Jobs = new List<SummonJob>(); Spawning = false;
+                SetStatus(CN.LastErr ?? ("Could not write spawn data for " + j.Id + " (not in the game world yet?)."), "bad");
+                CN.LastErr = null;
+                if (j.Replace != null) j.Replace.Pending = false;
+                return;
+            }
+            if (!W.Trigger())
+            {
+                Jobs = new List<SummonJob>(); Spawning = false;
+                SetStatus("Could not trigger the spawn of " + j.Id + " (not in the game world yet?).", "bad");
+                if (j.Replace != null) j.Replace.Pending = false;
+                return;
+            }
+            SpawnCur sc = new SpawnCur();
+            sc.Job = j; sc.Ex = ex; sc.Ey = ey; sc.Ez = ez; sc.Ticks = SPAWN_WAIT_TICKS;
+            Current = sc;
+            return;
+        }
+
+        W.Poll();
+        long cur = W.FindSpawned(Current.Ex, Current.Ey, Current.Ez, IsClaimed);
+        if (cur != 0)
+        {
+            SummonJob j = Current.Job;
+            Fighter f = RegisterSummon(cur, j);
+            Current = null;
+            UpdateList();
+            SetStatus(string.Format("{0}: {1} summoned ({2} left in the queue).{3}", Catalog.ModeName(j.Mode), SummonLabel(f), Jobs.Count,
+                CN.PendingName != null ? "  " + CN.PendingName : ""), "good");
+            CN.PendingName = null;
+            return;
+        }
+        Current.Ticks--;
+        if (Current.Ticks <= 0)
+        {
+            SummonJob j = Current.Job;
+            SetStatus("Spawn of " + j.Id + " did not register in time (skipped).", "bad");
+            if (j.Replace != null) j.Replace.Pending = false;
+            Current = null;
+        }
+    }
+
+    // ---------------------------------------------------------------- revive / phase 2 / dismiss
+    bool FallbackSpot(out double x, out double y, out double z)
+    {
+        float px, py, pz;
+        x = y = z = 0;
+        if (!W.PlayerPos(out px, out py, out pz)) return false;
+        x = px + DEFAULT_DIST; y = py; z = pz;
+        return true;
+    }
+
+    bool QueueRespawn(Fighter f, SummonJob job, string kind)
+    {
+        if (f.Pending) return false;
+        double ax, ay, az;
+        if (f.LastPos != null) { ax = f.LastPos[0]; ay = f.LastPos[1]; az = f.LastPos[2]; }
+        else if (!FallbackSpot(out ax, out ay, out az)) return false;
+        if (!EnsureSpawner()) return false;
+        LoadParamRows();
+        SummonJob j = job.CopyJob();
+        j.Mode = f.Mode;                                    // keeps the side it had when it fell
+        j.Ax = ax; j.Ay = ay + 0.3; j.Az = az; j.Replace = f; j.Kind = kind;
+        f.Pending = true;
+        Jobs.Add(j);
+        if (job.With != null && kind != "companion")
+        {
+            int ci = 0;
+            foreach (NpcEntry w in job.With)
+            {
+                ci++;
+                JobOpts oo = new JobOpts();
+                oo.Dist = DEFAULT_DIST; oo.God = f.God;
+                SummonJob cj = CompanionJob(w, f.Mode, job.Name, oo, 0);
+                if (cj == null) continue;
+                Fighter row = null;
+                foreach (Fighter o in Summons)
+                    if (o.Owner == f && o.Job != null && o.Job.Param == cj.Param) { row = o; break; }
+                if (!(row != null && (row.Pending || Alive(row))))
+                {
+                    cj.Ax = ax + ci * COMPANION_SPACING; cj.Ay = ay + 0.3; cj.Az = az; cj.Kind = "companion";
+                    cj.OwnerF = f;
+                    if (row != null) { cj.Replace = row; row.Pending = true; }
+                    Jobs.Add(cj);
+                }
+            }
+        }
+        Spawning = true;
+        return true;
+    }
+
+    SummonJob PhaseJobFor(Fighter f)
+    {
+        SummonJob cj = f.Cur ?? f.Job;
+        Phase2 p2 = cj != null ? cj.Phase2 : null;
+        if (p2 == null || p2.None) return null;
+        int chrNum = p2.ChrNum ?? (Npcs.IsNine(p2.Param) ? 0 : p2.Param / 10000);
+        if (Npcs.IsBlocked(chrNum)) return null;
+        Mult mult = p2.Mult ?? cj.Mult;
+        SummonJob j = new SummonJob();
+        j.Id = Npcs.ChrStr(chrNum); j.ChrNum = chrNum; j.Param = p2.Param;
+        j.Think = ResolveThink(p2.Think ?? p2.Param, chrNum * 10000);
+        j.Init = p2.Init; j.Entity = p2.Entity; j.Talk = p2.Talk;
+        j.Name = (cj.Name ?? Npcs.ChrStr(cj.ChrNum)) + " (phase 2)";
+        j.Mode = f.Mode; j.God = f.God; j.Mult = mult;
+        j.HpMult = (p2.Mult != null && p2.Mult.Hp.HasValue) ? p2.Mult.Hp : f.HpMult;
+        j.Anim = p2.Anim; j.With = p2.With;
+        return j;
+    }
+
+    public string ReviveOne(Fighter f)
+    {
+        if (Alive(f)) return "alive";
+        if (f.Pending) return "pending";
+        if (f.Job == null) return "nojob";
+        return QueueRespawn(f, f.Job, "revive") ? "queued" : "failed";
+    }
+
+    void OnDeath(Fighter f)
+    {
+        f.DeadAt = TickCount;
+        if (Opt.Phase && f.Phase == 1)
+        {
+            SummonJob pj = PhaseJobFor(f);
+            if (pj != null && QueueRespawn(f, pj, "phase"))
+            {
+                SetStatus(string.Format("{0} fell: spawning its next phase ({1})...", SummonLabel(f), pj.Id), "good");
+                return;
+            }
+        }
+        SetStatus(SummonLabel(f) + " has fallen." + (f.Job != null ? "  Use Revive to bring it back." : ""), "info");
+    }
+
+    // ---------------------------------------------------------------- positioning
+    double[] PlayerRingPos(int index, int count)
+    {
+        float px, py, pz;
+        if (!W.PlayerPos(out px, out py, out pz)) return null;
+        double ang = ((double)index / Math.Max(1, count)) * 2 * Math.PI;
+        return new double[] { px + FOLLOW_RING * Math.Cos(ang), py + 0.3, pz + FOLLOW_RING * Math.Sin(ang) };
+    }
+
+    public int BringToPlayer(List<Fighter> list)
+    {
+        int n = 0;
+        for (int i = 0; i < list.Count; i++)
+        {
+            Fighter f = list[i];
+            if (!Alive(f)) continue;
+            double[] r = PlayerRingPos(i + 1, list.Count);
+            if (r != null) { W.SetPos(f.Chr, r[0], r[1], r[2]); n++; }
+        }
+        return n;
+    }
+
+    double[] NearestOpponent(Fighter f)
+    {
+        float fx, fy, fz;
+        if (!W.GetPos(f.Chr, out fx, out fy, out fz)) return null;
+        double[] best = null;
+        double bd = 0;
+        foreach (Fighter o in Summons)
+        {
+            if (o == f || o.Mode == f.Mode || !Alive(o)) continue;
+            float x, y, z;
+            if (!W.GetPos(o.Chr, out x, out y, out z)) continue;
+            double d = (x - fx) * (double)(x - fx) + (z - fz) * (double)(z - fz);
+            if (best == null || d < bd) { best = new double[] { x, y, z }; bd = d; }
+        }
+        return best;
+    }
+
+    void LureStep()                            // stand next to the nearest opposing summon so the AI notices it
+    {
+        foreach (Fighter f in Summons)
+        {
+            if (!Alive(f)) continue;
+            double[] o = NearestOpponent(f);
+            if (o != null) W.SetPos(f.Chr, o[0] + LURE_GAP, o[1], o[2]);
+        }
+    }
+
+    public void Provoke() { LureUntil = TickCount + LURE_TICKS; }
+
+    public double? DistToPlayer(Fighter f)
+    {
+        float px, py, pz, x, y, z;
+        if (!W.PlayerPos(out px, out py, out pz) || !W.GetPos(f.Chr, out x, out y, out z)) return null;
+        return Math.Sqrt((x - (double)px) * (x - (double)px) + (z - (double)pz) * (z - (double)pz));
+    }
+
+    // ---------------------------------------------------------------- monitor (every 100 ms)
+    void Monitor()
+    {
+        int tick = TickCount;
+        int? myHandle = null;
+        long me = W.PlayerChr;
+        if (me != 0) myHandle = W.Handle(me);
+        bool doFollow = Opt.Follow && tick % 15 == 0;
+        double followDist = Opt.FollowDist;
+        double revDelay = Math.Max(0, Opt.AutoRevSec) * 10;
+        List<Fighter> allies = new List<Fighter>();
+        foreach (Fighter f in Summons) if (f.Mode == "ally" && Alive(f)) allies.Add(f);
+        int allyIdx = 0;
+
+        foreach (Fighter f in new List<Fighter>(Summons))
+        {
+            if (f.Pending) continue;
+            if (Alive(f))
+            {
+                f.Seen = true; f.DeadTicks = 0; f.DeadAt = null;
+                float x, y, z;
+                if (W.GetPos(f.Chr, out x, out y, out z)) f.LastPos = new float[] { x, y, z };
+                AnimTick(f);
+                if (f.HpTarget.HasValue && f.HpFix > 0) { f.HpFix--; EnforceHp(f); }
+                if (f.StatFix > 0) { f.StatFix--; StatScale(f, true); }
+                if (f.God && tick % 5 == 0) SetGod(f.Chr, true);
+                if (f.Mode == "indep" && Opt.Ignore && TargetsPlayer(f.Chr, myHandle)) ClearTarget(f.Chr);
+                if (f.Mode == "ally")
+                {
+                    allyIdx++;
+                    if (doFollow && tick >= LureUntil)
+                    {
+                        double? d = DistToPlayer(f);
+                        if (d.HasValue && d.Value > followDist)
+                        {
+                            double[] r = PlayerRingPos(allyIdx, allies.Count);
+                            if (r != null) W.SetPos(f.Chr, r[0], r[1], r[2]);
+                        }
+                    }
+                }
+            }
+            else if (f.Seen)
+            {
+                f.DeadTicks++;
+                if (f.DeadTicks == DEATH_CONFIRM_TICKS) OnDeath(f);
+                if (f.DeadAt.HasValue && !f.Pending && f.Mode == "ally" && Opt.AutoRev && f.Job != null
+                    && tick - f.DeadAt.Value >= revDelay)
+                {
+                    if (QueueRespawn(f, f.Job, "revive")) SetStatus("Auto-reviving " + SummonLabel(f) + "...", "good");
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- locked-on target
+    /// <summary>"Locked-on target" buttons: turn the character you are locked on to into an ally / enemy / independent.</summary>
+    public void LockedAs(string mode)
+    {
+        string err = Hook.Install();
+        if (err != null) { SetStatus("Lock-on hook failed: " + err, "bad"); return; }
+        long c = Hook.Target;
+        if (c == 0 || !W.LooksLikeChr(c))
+        {
+            SetStatus("Lock on to a character first (the lock-on hook is on now).", "bad");
+            return;
+        }
+        if (c == W.PlayerChr) { SetStatus("That is you.", "bad"); return; }
+        int? h = W.Handle(c);
+        foreach (Fighter f in Summons)
+        {
+            if (f.Chr == c && f.Handle == h)
+            {
+                SetMode(f, mode);
+                UpdateList();
+                SetStatus(SummonLabel(f) + " is now " + Catalog.ModeName(mode) + ".", "good");
+                return;
+            }
+        }
+        int? npcId = null;
+        long p = G.ReadPtr(c + 0x28);
+        if (p != 0) npcId = G.ReadI32(p + 0x124);
+        string nm = npcId.HasValue ? "NPC " + npcId.Value : "chr " + c.ToString("X");
+        if (npcId.HasValue)
+            foreach (NpcEntry t in Cat.Items) if (t.Param == npcId.Value) { nm = t.Name; break; }
+        Fighter nf = new Fighter();
+        nf.Chr = c; nf.Handle = h; nf.Orig = OrigTeam(c, npcId); nf.Mode = mode; nf.Id = "locked-on"; nf.Name = nm;
+        nf.Seen = true; nf.Phase = 1; nf.HpMult = 1;
+        AnimRegister(nf, null);
+        claimed[c] = h;
+        Summons.Add(nf);
+        SetMode(nf, mode);
+        UpdateList();
+        SetStatus(string.Format("{0} added as {1} (locked-on characters cannot be revived).", nm, Catalog.ModeName(mode)), "good");
+    }
+}

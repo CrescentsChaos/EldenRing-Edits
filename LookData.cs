@@ -1,0 +1,291 @@
+namespace ERNPCedits;
+
+/// <summary>One byte of a FaceParam row. Names and offsets are the ones in the Hexinton table's FaceParam record (the same names the game's
+/// param files use), the face-shape bytes also carry the character creator's slider names (Label), shown in the builder.</summary>
+internal sealed class FaceField
+{
+    public readonly string Name;
+    public readonly int Off;
+    public readonly string Tab;        // face | hair | shape | body
+    public readonly string Section;
+    public readonly string Label;      // creator slider name shown in the builder (null = show the game's own field name)
+    public FaceField(string name, int off, string tab, string section, string label = null) { Name = name; Off = off; Tab = tab; Section = section; Label = label; }
+    public string Shown { get { return Label ?? Name; } }
+    public bool IsR { get { return Name.EndsWith("_R"); } }
+    public string ColorPrefix { get { return Name.Substring(0, Name.Length - 2); } }
+}
+
+/// <summary>FaceParam (param table 25) layout, generated from the cheat table. 240 (0xF0) bytes per row.</summary>
+internal static class LookDefs
+{
+    public const int TABLE_INDEX = 25;          // FaceParam
+    public const int ROW_SIZE = 0xF0;           // last field is at +0xEF
+    public const int CHARAINIT_FACE_OFF = 0xA4; // CharaInitParam.npcPlayerFaceGenId
+
+    public static readonly FaceField[] All = new FaceField[]
+    {
+        new FaceField("face_partsId", 0x00, "face", "Head"),
+        new FaceField("skin_color_R", 0x01, "face", "Skin"),
+        new FaceField("skin_color_G", 0x02, "face", "Skin"),
+        new FaceField("skin_color_B", 0x03, "face", "Skin"),
+        new FaceField("skin_gloss", 0x04, "face", "Skin"),
+        new FaceField("skin_pores", 0x05, "face", "Skin"),
+        new FaceField("face_beard", 0x06, "hair", "Beard"),
+        new FaceField("face_aroundEye", 0x07, "face", "Makeup: around the eyes"),
+        new FaceField("face_aroundEyeColor_R", 0x08, "face", "Makeup: around the eyes"),
+        new FaceField("face_aroundEyeColor_G", 0x09, "face", "Makeup: around the eyes"),
+        new FaceField("face_aroundEyeColor_B", 0x0A, "face", "Makeup: around the eyes"),
+        new FaceField("face_cheek", 0x0B, "face", "Makeup: cheeks"),
+        new FaceField("face_cheekColor_R", 0x0C, "face", "Makeup: cheeks"),
+        new FaceField("face_cheekColor_G", 0x0D, "face", "Makeup: cheeks"),
+        new FaceField("face_cheekColor_B", 0x0E, "face", "Makeup: cheeks"),
+        new FaceField("face_eyeLine", 0x0F, "face", "Makeup: eye line"),
+        new FaceField("face_eyeLineColor_R", 0x10, "face", "Makeup: eye line"),
+        new FaceField("face_eyeLineColor_G", 0x11, "face", "Makeup: eye line"),
+        new FaceField("face_eyeLineColor_B", 0x12, "face", "Makeup: eye line"),
+        new FaceField("face_eyeShadowDown", 0x13, "face", "Makeup: lower eye shadow"),
+        new FaceField("face_eyeShadowDownColor_R", 0x14, "face", "Makeup: lower eye shadow"),
+        new FaceField("face_eyeShadowDownColor_G", 0x15, "face", "Makeup: lower eye shadow"),
+        new FaceField("face_eyeShadowDownColor_B", 0x16, "face", "Makeup: lower eye shadow"),
+        new FaceField("face_eyeShadowUp", 0x17, "face", "Makeup: upper eye shadow"),
+        new FaceField("face_eyeShadowUpColor_R", 0x18, "face", "Makeup: upper eye shadow"),
+        new FaceField("face_eyeShadowUpColor_G", 0x19, "face", "Makeup: upper eye shadow"),
+        new FaceField("face_eyeShadowUpColor_B", 0x1A, "face", "Makeup: upper eye shadow"),
+        new FaceField("face_lip", 0x1B, "face", "Makeup: lips"),
+        new FaceField("face_lipColor_R", 0x1C, "face", "Makeup: lips"),
+        new FaceField("face_lipColor_G", 0x1D, "face", "Makeup: lips"),
+        new FaceField("face_lipColor_B", 0x1E, "face", "Makeup: lips"),
+        new FaceField("body_hair", 0x1F, "body", "Body hair"),
+        new FaceField("body_hairColor_R", 0x20, "body", "Body hair"),
+        new FaceField("body_hairColor_G", 0x21, "body", "Body hair"),
+        new FaceField("body_hairColor_B", 0x22, "body", "Body hair"),
+        new FaceField("eye_partsId", 0x23, "hair", "Eyes (both)"),
+        new FaceField("eyeR_irisColor_R", 0x24, "hair", "Right eye"),
+        new FaceField("eyeR_irisColor_G", 0x25, "hair", "Right eye"),
+        new FaceField("eyeR_irisColor_B", 0x26, "hair", "Right eye"),
+        new FaceField("eyeR_irisScale", 0x27, "hair", "Right eye"),
+        new FaceField("eyeR_cataract", 0x28, "hair", "Right eye"),
+        new FaceField("eyeR_cataractColor_R", 0x29, "hair", "Right eye"),
+        new FaceField("eyeR_cataractColor_G", 0x2A, "hair", "Right eye"),
+        new FaceField("eyeR_cataractColor_B", 0x2B, "hair", "Right eye"),
+        new FaceField("eyeR_scleraColor_R", 0x2C, "hair", "Right eye"),
+        new FaceField("eyeR_scleraColor_G", 0x2D, "hair", "Right eye"),
+        new FaceField("eyeR_scleraColor_B", 0x2E, "hair", "Right eye"),
+        new FaceField("eyeR_irisDistance", 0x2F, "hair", "Right eye"),
+        new FaceField("eyeL_irisColor_R", 0x30, "hair", "Left eye"),
+        new FaceField("eyeL_irisColor_G", 0x31, "hair", "Left eye"),
+        new FaceField("eyeL_irisColor_B", 0x32, "hair", "Left eye"),
+        new FaceField("eyeL_irisScale", 0x33, "hair", "Left eye"),
+        new FaceField("eyeL_cataract", 0x34, "hair", "Left eye"),
+        new FaceField("eyeL_cataractColor_R", 0x35, "hair", "Left eye"),
+        new FaceField("eyeL_cataractColor_G", 0x36, "hair", "Left eye"),
+        new FaceField("eyeL_cataractColor_B", 0x37, "hair", "Left eye"),
+        new FaceField("eyeL_scleraColor_R", 0x38, "hair", "Left eye"),
+        new FaceField("eyeL_scleraColor_G", 0x39, "hair", "Left eye"),
+        new FaceField("eyeL_scleraColor_B", 0x3A, "hair", "Left eye"),
+        new FaceField("eyeL_irisDistance", 0x3B, "hair", "Left eye"),
+        new FaceField("hair_partsId", 0x3C, "hair", "Hair"),
+        new FaceField("hair_color_R", 0x3D, "hair", "Hair"),
+        new FaceField("hair_color_G", 0x3E, "hair", "Hair"),
+        new FaceField("hair_color_B", 0x3F, "hair", "Hair"),
+        new FaceField("hair_shininess", 0x40, "hair", "Hair"),
+        new FaceField("hair_rootBlack", 0x41, "hair", "Hair"),
+        new FaceField("hair_whiteDensity", 0x42, "hair", "Hair"),
+        new FaceField("beard_partsId", 0x43, "hair", "Beard"),
+        new FaceField("beard_color_R", 0x44, "hair", "Beard"),
+        new FaceField("beard_color_G", 0x45, "hair", "Beard"),
+        new FaceField("beard_color_B", 0x46, "hair", "Beard"),
+        new FaceField("beard_shininess", 0x47, "hair", "Beard"),
+        new FaceField("beard_rootBlack", 0x48, "hair", "Beard"),
+        new FaceField("beard_whiteDensity", 0x49, "hair", "Beard"),
+        new FaceField("eyebrow_partsId", 0x4A, "hair", "Eyebrows"),
+        new FaceField("eyebrow_color_R", 0x4B, "hair", "Eyebrows"),
+        new FaceField("eyebrow_color_G", 0x4C, "hair", "Eyebrows"),
+        new FaceField("eyebrow_color_B", 0x4D, "hair", "Eyebrows"),
+        new FaceField("eyebrow_shininess", 0x4E, "hair", "Eyebrows"),
+        new FaceField("eyebrow_rootBlack", 0x4F, "hair", "Eyebrows"),
+        new FaceField("eyebrow_whiteDensity", 0x50, "hair", "Eyebrows"),
+        new FaceField("eyelash_partsId", 0x51, "hair", "Eyelashes"),
+        new FaceField("eyelash_color_R", 0x52, "hair", "Eyelashes"),
+        new FaceField("eyelash_color_G", 0x53, "hair", "Eyelashes"),
+        new FaceField("eyelash_color_B", 0x54, "hair", "Eyelashes"),
+        new FaceField("accessories_partsId", 0x55, "face", "Accessories"),
+        new FaceField("accessories_color_R", 0x56, "face", "Accessories"),
+        new FaceField("accessories_color_G", 0x57, "face", "Accessories"),
+        new FaceField("accessories_color_B", 0x58, "face", "Accessories"),
+        new FaceField("decal_partsId", 0x59, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_posX", 0x5A, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_posY", 0x5B, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_angle", 0x5C, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_scale", 0x5D, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_color_R", 0x5E, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_color_G", 0x5F, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_color_B", 0x60, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_gloss", 0x61, "face", "Decal (face paint / tattoo)"),
+        new FaceField("decal_mirror", 0x62, "face", "Decal (face paint / tattoo)"),
+        new FaceField("chrBodyScaleHead", 0x63, "body", "Body scale"),
+        new FaceField("chrBodyScaleBreast", 0x64, "body", "Body scale"),
+        new FaceField("chrBodyScaleAbdomen", 0x65, "body", "Body scale"),
+        new FaceField("chrBodyScaleRArm", 0x66, "body", "Body scale"),
+        new FaceField("chrBodyScaleRLeg", 0x67, "body", "Body scale"),
+        new FaceField("chrBodyScaleLArm", 0x68, "body", "Body scale"),
+        new FaceField("chrBodyScaleLLeg", 0x69, "body", "Body scale"),
+        new FaceField("burn_scar", 0x6A, "face", "Scar"),
+        new FaceField("age", 0x71, "face", "Age, gender and caricature"),
+        new FaceField("gender", 0x72, "face", "Age, gender and caricature"),
+        new FaceField("caricatureGeometry", 0x73, "face", "Age, gender and caricature"),
+        new FaceField("caricatureTexture", 0x74, "face", "Age, gender and caricature"),
+        new FaceField("faceGeoData00", 0x75, "shape", "Brow Ridge", "Brow Ridge Height"),
+        new FaceField("faceGeoData01", 0x76, "shape", "Brow Ridge", "Inner Brow Ridge"),
+        new FaceField("faceGeoData02", 0x77, "shape", "Brow Ridge", "Outer Brow Ridge"),
+        new FaceField("faceGeoData03", 0x78, "shape", "Cheeks", "Cheekbone Height"),
+        new FaceField("faceGeoData04", 0x79, "shape", "Cheeks", "Cheekbone Depth"),
+        new FaceField("faceGeoData05", 0x7A, "shape", "Cheeks", "Cheekbone Width"),
+        new FaceField("faceGeoData06", 0x7B, "shape", "Cheeks", "Cheekbone Protrusion"),
+        new FaceField("faceGeoData07", 0x7C, "shape", "Cheeks", "Cheeks"),
+        new FaceField("faceGeoData08", 0x7D, "shape", "Chin", "Chin Tip Position"),
+        new FaceField("faceGeoData09", 0x7E, "shape", "Chin", "Chin Length"),
+        new FaceField("faceGeoData10", 0x7F, "shape", "Chin", "Chin Protrusion"),
+        new FaceField("faceGeoData11", 0x80, "shape", "Chin", "Chin Depth"),
+        new FaceField("faceGeoData12", 0x81, "shape", "Chin", "Chin Size"),
+        new FaceField("faceGeoData13", 0x82, "shape", "Chin", "Chin Height"),
+        new FaceField("faceGeoData14", 0x83, "shape", "Chin", "Chin Width"),
+        new FaceField("faceGeoData15", 0x84, "shape", "Eyes", "Eye Position"),
+        new FaceField("faceGeoData16", 0x85, "shape", "Eyes", "Eye Size"),
+        new FaceField("faceGeoData17", 0x86, "shape", "Eyes", "Eye Slant"),
+        new FaceField("faceGeoData18", 0x87, "shape", "Eyes", "Eye Spacing"),
+        new FaceField("faceGeoData19", 0x88, "shape", "Nose", "Nose Size"),
+        new FaceField("faceGeoData20", 0x89, "shape", "Facial Balance", "Nose/Forehead Ratio"),
+        new FaceField("faceGeoData21", 0x8A, "shape", "Unnamed face-shape sliders (no name in the table)"),
+        new FaceField("faceGeoData22", 0x8B, "shape", "Facial Balance", "Face Protrusion"),
+        new FaceField("faceGeoData23", 0x8C, "shape", "Facial Balance", "Vertical Face Ratio"),
+        new FaceField("faceGeoData24", 0x8D, "shape", "Facial Balance", "Facial Feature Slant"),
+        new FaceField("faceGeoData25", 0x8E, "shape", "Facial Balance", "Horizontal Face Ratio"),
+        new FaceField("faceGeoData26", 0x8F, "shape", "Unnamed face-shape sliders (no name in the table)"),
+        new FaceField("faceGeoData27", 0x90, "shape", "Forehead", "Forehead Depth"),
+        new FaceField("faceGeoData28", 0x91, "shape", "Forehead", "Forehead Protrusion"),
+        new FaceField("faceGeoData29", 0x92, "shape", "Unnamed face-shape sliders (no name in the table)"),
+        new FaceField("faceGeoData30", 0x93, "shape", "Jaw", "Jaw Protrusion"),
+        new FaceField("faceGeoData31", 0x94, "shape", "Jaw", "Jaw Width"),
+        new FaceField("faceGeoData32", 0x95, "shape", "Jaw", "Lower Jaw"),
+        new FaceField("faceGeoData33", 0x96, "shape", "Jaw", "Jaw Contour"),
+        new FaceField("faceGeoData34", 0x97, "shape", "Lips", "Lip Shape"),
+        new FaceField("faceGeoData35", 0x98, "shape", "Lips", "Lip Size"),
+        new FaceField("faceGeoData36", 0x99, "shape", "Lips", "Lip Fullness"),
+        new FaceField("faceGeoData37", 0x9A, "shape", "Lips", "Mouth Expression"),
+        new FaceField("faceGeoData38", 0x9B, "shape", "Lips", "Lip Protrusion"),
+        new FaceField("faceGeoData39", 0x9C, "shape", "Lips", "Lip Thickness"),
+        new FaceField("faceGeoData40", 0x9D, "shape", "Mouth", "Mouth Protrusion"),
+        new FaceField("faceGeoData41", 0x9E, "shape", "Mouth", "Mouth Slant"),
+        new FaceField("faceGeoData42", 0x9F, "shape", "Mouth", "Mouth Occlusion"),
+        new FaceField("faceGeoData43", 0xA0, "shape", "Mouth", "Mouth Position"),
+        new FaceField("faceGeoData44", 0xA1, "shape", "Mouth", "Mouth Width"),
+        new FaceField("faceGeoData45", 0xA2, "shape", "Mouth", "Mouth-Chin Distance"),
+        new FaceField("faceGeoData46", 0xA3, "shape", "Nose Ridge", "Nose Ridge Depth"),
+        new FaceField("faceGeoData47", 0xA4, "shape", "Nose Ridge", "Nose Ridge Length"),
+        new FaceField("faceGeoData48", 0xA5, "shape", "Nose", "Nose Position"),
+        new FaceField("faceGeoData49", 0xA6, "shape", "Nose", "Nose Tip Height"),
+        new FaceField("faceGeoData50", 0xA7, "shape", "Nostrils", "Nostril Slant"),
+        new FaceField("faceGeoData51", 0xA8, "shape", "Nostrils", "Nostril Size"),
+        new FaceField("faceGeoData52", 0xA9, "shape", "Nostrils", "Nostril Width"),
+        new FaceField("faceGeoData53", 0xAA, "shape", "Nose", "Nose Protrusion"),
+        new FaceField("faceGeoData54", 0xAB, "shape", "Nose Bridge", "Nose Bridge Height"),
+        new FaceField("faceGeoData55", 0xAC, "shape", "Nose Bridge", "Nose Bridge Protrusion 1"),
+        new FaceField("faceGeoData56", 0xAD, "shape", "Nose Bridge", "Nose Bridge Protrusion 2"),
+        new FaceField("faceGeoData57", 0xAE, "shape", "Nose Bridge", "Nose Bridge Width"),
+        new FaceField("faceGeoData58", 0xAF, "shape", "Nose", "Nose Height"),
+        new FaceField("faceGeoData59", 0xB0, "shape", "Nose", "Nose Slant"),
+        new FaceField("faceGeoData60", 0xB1, "shape", "Unnamed face-shape sliders (no name in the table)"),
+        new FaceField("faceTexData00", 0xB2, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData01", 0xB3, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData02", 0xB4, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData03", 0xB5, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData04", 0xB6, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData05", 0xB7, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData06", 0xB8, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData07", 0xB9, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData08", 0xBA, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData09", 0xBB, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData10", 0xBC, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData11", 0xBD, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData12", 0xBE, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData13", 0xBF, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData14", 0xC0, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData15", 0xC1, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData16", 0xC2, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData17", 0xC3, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData18", 0xC4, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData19", 0xC5, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData20", 0xC6, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData21", 0xC7, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData22", 0xC8, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData23", 0xC9, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData24", 0xCA, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData25", 0xCB, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData26", 0xCC, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData27", 0xCD, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData28", 0xCE, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData29", 0xCF, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData30", 0xD0, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData31", 0xD1, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData32", 0xD2, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData33", 0xD3, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData34", 0xD4, "shape", "faceTexData (face texture)"),
+        new FaceField("faceTexData35", 0xD5, "shape", "faceTexData (face texture)"),
+        new FaceField("faceGeoAsymData00", 0xD6, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData01", 0xD7, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData02", 0xD8, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData03", 0xD9, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData04", 0xDA, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData05", 0xDB, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData06", 0xDC, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData07", 0xDD, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData08", 0xDE, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData09", 0xDF, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData10", 0xE0, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData11", 0xE1, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData12", 0xE2, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData13", 0xE3, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData14", 0xE4, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData15", 0xE5, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData16", 0xE6, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData17", 0xE7, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData18", 0xE8, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData19", 0xE9, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData20", 0xEA, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData21", 0xEB, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData22", 0xEC, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData23", 0xED, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData24", 0xEE, "shape", "faceGeoAsymData (left/right asymmetry)"),
+        new FaceField("faceGeoAsymData25", 0xEF, "shape", "faceGeoAsymData (left/right asymmetry)"),
+    };
+
+    public static readonly string[] FaceSections = new string[] { "Head", "Skin", "Age, gender and caricature", "Makeup: around the eyes", "Makeup: cheeks", "Makeup: eye line", "Makeup: lower eye shadow", "Makeup: upper eye shadow", "Makeup: lips", "Decal (face paint / tattoo)", "Scar", "Accessories" };
+    public static readonly string[] HairSections = new string[] { "Hair", "Beard", "Eyebrows", "Eyelashes", "Eyes (both)", "Right eye", "Left eye" };
+    public static readonly string[] BodySections = new string[] { "Body scale", "Body hair" };
+    public static readonly string[] ShapeSections = new string[] { "Facial Balance", "Forehead", "Brow Ridge", "Eyes", "Nose", "Nose Ridge", "Nose Bridge", "Nostrils", "Cheeks", "Lips", "Mouth", "Chin", "Jaw", "Unnamed face-shape sliders (no name in the table)", "faceGeoAsymData (left/right asymmetry)", "faceTexData (face texture)" };
+
+    public static readonly Dictionary<string, FaceField> ByName = BuildIndex();
+
+    static Dictionary<string, FaceField> BuildIndex()
+    {
+        Dictionary<string, FaceField> d = new Dictionary<string, FaceField>();
+        foreach (FaceField f in All) d[f.Name] = f;
+        return d;
+    }
+
+    public static string[] SectionsOf(string tab)
+    {
+        if (tab == "face") return FaceSections;
+        if (tab == "hair") return HairSections;
+        if (tab == "body") return BodySections;
+        return ShapeSections;
+    }
+
+    public static List<FaceField> InSection(string tab, string section)
+    {
+        List<FaceField> l = new List<FaceField>();
+        foreach (FaceField f in All) if (f.Tab == tab && f.Section == section) l.Add(f);
+        return l;
+    }
+}
