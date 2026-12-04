@@ -310,7 +310,6 @@ internal sealed class World
         {
             G.WriteU8(sp + 0x178, 0);
             G.WriteI32(sp + 0x180, 0);
-            if (entity.HasValue && entity.Value >= BossBar.ENTITY_BASE) G.WriteI32(sp + 0xF8, entity.Value);   // only the ids Summoner hands out for a boss bar
         }
         float x, y, z;
         if (!PlayerPos(out x, out y, out z)) return false;

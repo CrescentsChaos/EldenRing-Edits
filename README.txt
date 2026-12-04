@@ -44,8 +44,9 @@ CUSTOM NPC SPEED (fix)
     the Builder starts the search early. A search that finds nothing is not repeated for 2 minutes (it used to repeat on every summon).
 
 LOOK: FACE AND BODY (v1.4)
-  New tabs in the Builder: Face, Hair and Eyes, Face Shape, Body. Every box is one byte (0-255) of a FaceParam row, shown under the
-  game's own field name (skin_color_R, hair_partsId, faceGeoData00, chrBodyScaleHead ...). Blank = keep the base face's value.
+  New tabs in the Builder: Face, Hair and Eyes, Face Shape, Body. Every box is one byte (0-255) of a FaceParam row, shown under a
+  straightforward name (Skin Color Red, Hair Style, Brow Ridge Height, Head Size ...); the game's own field name (skin_color_R,
+  hair_partsId, faceGeoData00, chrBodyScaleHead ...) is in the tooltip. Blank = keep the base face's value.
   Colours have a swatch that opens a colour picker. Look preset: Marika, Miquella, Kratos, Joker, Blank. Clear look removes everything.
   Fill from game reads the real values of the face the build starts from. Base face row = start from another FaceParam row.
   How: a spare FaceParam row (highest row no game NPC uses) is filled, and the build's spare CharaInit row is pointed at it with
@@ -54,10 +55,14 @@ LOOK: FACE AND BODY (v1.4)
   Dump row, Last apply log, Save log to file (summoner_look_debug.txt), verbose field log, fresh spare row per summon, typed spare row.
   NOT tested in the live game by the author: if a face does not change, follow the hints on the Debug tab.
 
-BOSS HEALTH BAR (v1.4)
-  Summon tab > Options > "Show boss health bar on summons" (remembered). When ticked, each new summon (not its companions) gets an event
-  entity id of its own (9990000 + n) and, half a second after it appears, Summoner calls the game's own "display boss health bar"
-  function (the same one the table's DisplayBossHPBar script calls, found by the same byte patterns). One bar at a time (slot 1): the
-  newest summon takes it. Removing / killing and clearing summons hides it. Untick the box to summon without a bar.
-  Files and Debug tab > "Boss bar check" shows whether both functions were found and checked as real function starts, and the last call.
-  Not tested in the live game by the author. If the check says "refused", send that text; Summoner never calls an address it could not verify.
+FACE DATA IN custom_npc.json (full face for every NPC, straightforward names)
+  - Every value is saved under its straightforward name, grouped like the builder's tabs and sections:
+        "face": { "Face": { "Skin": { "Skin Color Red": 158, ... }, ... }, "Hair and Eyes": { ... }, "Face Shape": { ... }, "Body": { ... } }
+    Hand-editing works with the grouped layout, with one flat list of names, and with the old game names (skin_color_R, faceGeoData00 ...):
+    all of them load. The next Save rewrites the file in the grouped layout. A name that matches no field is ignored (Load shows a note
+    with the first one) and is gone from the file after the next Save.
+  - Save writes the COMPLETE face of every NPC in the file, not only the edited one: each of the 234 face values an NPC has no value for
+    is read from the face it starts from in the game (its Base face row, else its AI profile's face) and stored. Values an NPC already
+    has are never changed. This needs the game attached, so press Save while loaded into the world; with no game the file keeps what it
+    has and the status line says how many NPCs still lack their full face.
+  - Not stored: the 6 bytes at FaceParam +0x6B to +0x70, which the table does not name.

@@ -134,7 +134,7 @@ internal sealed partial class BuilderForm : Form
         Lbl(r, "Saved builds:", false);
         saved = Cmb(r, 230);
         Button bLoad = Tip(Btn(r, "Load"), "Load the selected saved build into the editor.");
-        Button bSave = Tip(Btn(r, "Save"), "Save this build (equipment, face and body) to custom_npc.json.");
+        Button bSave = Tip(Btn(r, "Save"), "Save this build (equipment, face and body) to custom_npc.json. Every saved NPC gets its full face written: values it does not have yet are read from the game (be in the world), so nothing is lost.");
         Button bDel = Btn(r, "Delete");
         Button bNew = Btn(r, "New");
         r = new Row(g, 34); r.X = 12;
@@ -251,7 +251,7 @@ internal sealed partial class BuilderForm : Form
         Button sEnemy = Btn(r, "ENEMY", 150, true, 32);
         Button sIndep = Btn(r, "INDEPENDENT", 170, true, 32);
         r.Y += 2;
-        Lbl(r, "uses Count / Distance / Invincible / Boss health bar from the main window", true);
+        Lbl(r, "uses Count / Distance / Invincible from the main window", true);
 
         status = new Label();
         status.AutoSize = false; status.SetBounds(14, 724, 972, 34); status.Text = "";      // long notes wrap onto a second line
@@ -330,8 +330,14 @@ internal sealed partial class BuilderForm : Form
             string result;
             bool ok = cn.SaveBuilds(out result);
             try { cn.PrewarmName(b); } catch (Exception) { }
+            Build savedCopy;
+            if (cn.Builds.TryGetValue(b.Name, out savedCopy) && savedCopy.Face.Count != editing.Face.Count)
+            {
+                editing.Face = new Dictionary<string, int>(savedCopy.Face);       // the full face that was just written: show it in the sliders
+                SyncLookUi();
+            }
             RefreshSaved(); main.RefreshCnMain();
-            if (ok) Status("Saved '" + b.Name + "' to " + result, "good");
+            if (ok) Status("Saved '" + b.Name + "' to " + result + (cn.LastFaceNote != null ? "   |   face: " + cn.LastFaceNote : ""), "good");
             else Status("Could not write " + CustomNpc.FILES["builds"] + ": " + result, "bad");
         };
         bDel.Click += delegate

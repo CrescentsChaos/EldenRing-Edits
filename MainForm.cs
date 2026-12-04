@@ -71,7 +71,7 @@ internal sealed class MainForm : Form
     readonly List<GroupBox> grp = new List<GroupBox>();
     TextBox search, custom, count, dist, hpBox, team, followDist, batch, selHp, selTeam, animId, autoRevSec, allyTeam, enemyTeam, indepTeam, path, cnSearch;
     ComboBox combo, variant, cnCombo;
-    CheckBox god, follow, autoRev, phase, ignore, bossBar;
+    CheckBox god, follow, autoRev, phase, ignore;
     DbListView lv;
     readonly List<ColumnHeader> cols = new List<ColumnHeader>();
     static readonly double[] COL_FRAC = new double[] { 0.04, 0.30, 0.10, 0.15, 0.11, 0.07, 0.13, 0.07 };
@@ -343,10 +343,6 @@ internal sealed class MainForm : Form
             "Allies that wander farther than this distance are put next to you. Untick to let them stay where they are.");
         followDist = Edit(r, "30", 40);
         Lbl(r, "m   (untick: allies stay wherever they are)", true);
-        r.X += 16;
-        bossBar = Tip(Chk(r, "Show boss health bar on summons", Settings.Get("bossbar") == "1"),
-            "Shows the big boss health bar at the bottom of the screen for the summoned character (uses the game's own boss bar call; one bar at a time). Untick to summon without it.");
-        bossBar.CheckedChanged += delegate { Settings.Set("bossbar", bossBar.Checked ? "1" : "0"); if (eng != null) eng.BossBarOn = bossBar.Checked; };
 
         g = Group(p, "Summon as", 10, 206, 1020, 72, true);
         r = new Row(g, 4); r.X = 12;
@@ -664,7 +660,7 @@ internal sealed class MainForm : Form
 
     bool NeedEngine()
     {
-        if (eng != null) { eng.BossBarOn = bossBar != null && bossBar.Checked; return true; }
+        if (eng != null) return true;
         SetStatus("The game is not attached yet. Start Elden Ring (offline, EAC off) and load into the game world first.", "bad");
         return false;
     }
@@ -936,11 +932,6 @@ internal sealed class MainForm : Form
         if (builder != null && !builder.IsDisposed) builder.RefreshSaved();
         SetStatus(ok ? "Deleted saved custom NPC '" + name + "'."
                      : "Removed in memory, but " + CustomNpc.FILES["builds"] + " could not be written: " + res, ok ? "good" : "bad");
-    }
-
-    public string BossBarReport()
-    {
-        return eng != null ? eng.Bar.Text() : "The game is not attached, so nothing can be checked.";
     }
 
     void OpenBuilder()

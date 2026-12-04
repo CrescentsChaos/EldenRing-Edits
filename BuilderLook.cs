@@ -3,12 +3,13 @@ using System.Globalization;
 namespace ERNPCedits;
 
 /// <summary>The Face / Hair and Eyes / Face Shape / Body tabs of the builder, and the Look debug tools. Every field is a FaceParam byte
-/// shown under the game's own name; a blank box keeps the base face's value.</summary>
+/// shown under a straightforward name (the game's own field name is in the tooltip); a blank box keeps the base face's value.</summary>
 internal sealed partial class BuilderForm
 {
     readonly Dictionary<string, TextBox> faceBox = new Dictionary<string, TextBox>();
     readonly Dictionary<string, TrackBar> faceBar = new Dictionary<string, TrackBar>();
     readonly Dictionary<string, Button> swatch = new Dictionary<string, Button>();
+    readonly Dictionary<string, string> swatchName = new Dictionary<string, string>();     // colour prefix -> "Hair Color"
     bool lookBusy;
 
     CheckBox dbgVerbose, dbgRotate;
@@ -22,10 +23,10 @@ internal sealed partial class BuilderForm
     {
         foreach (LookPreset p in LookPresets.All) preset.Items.Add(p.Name);
         preset.SelectedIndex = 0;
-        BuildLookPage(tpFace, "face", "FaceParam: head, skin, age / gender, makeup, decal (face paint / tattoo), scar, accessories.   Blank = keep the base face's value, otherwise 0-255.");
-        BuildLookPage(tpHair, "hair", "FaceParam: hair, beard, eyebrows, eyelashes and eyes.   Blank = keep the base face's value, otherwise 0-255.   *_partsId = a style number.");
-        BuildLookPage(tpShape, "shape", "FaceParam: the face-shape sliders of the character creator, grouped like the creator (hover a slider for its faceGeoData field), then asymmetry and texture.   Blank = keep the base face's value.");
-        BuildLookPage(tpBody, "body", "FaceParam: the body scale sliders (head, breast, abdomen, arms, legs) and body hair.   Blank = keep.   Use 'Fill from game' to see the normal size.");
+        BuildLookPage(tpFace, "face", "Face: head, skin, age / gender, makeup, tattoo (face paint), scar, accessories.   Blank = keep the base face's value, otherwise 0-255.");
+        BuildLookPage(tpHair, "hair", "Hair, beard, eyebrows, eyelashes and eyes.   Blank = keep the base face's value, otherwise 0-255.   A Style box is a style number (Files and Debug > Values in use lists the real ones).");
+        BuildLookPage(tpShape, "shape", "The face-shape sliders of the character creator, left/right asymmetry and face texture.   Blank = keep the base face's value.");
+        BuildLookPage(tpBody, "body", "The body size sliders (head, chest, abdomen, arms, legs) and body hair.   Blank = keep.   Use 'Fill from game' to see the normal size.");
     }
 
     void BuildLookPage(TabPage tp, string tab, string hintText)
@@ -75,13 +76,13 @@ internal sealed partial class BuilderForm
 
     string FieldTip(FaceField f)
     {
-        return (f.Label != null ? f.Label + "  =  " : "") + f.Name + "   (FaceParam +0x" + f.Off.ToString("X2") + ", one byte 0-255).   Blank = keep the base face's value.";
+        return f.Label + "   (game field " + f.Name + ", FaceParam +0x" + f.Off.ToString("X2") + ", one byte 0-255).   Blank = keep the base face's value.";
     }
 
     void AddSingle(Panel pan, FaceField f, int x, int y)
     {
         Label lab = new Label();
-        lab.AutoSize = false; lab.UseMnemonic = false; lab.Text = f.Shown;
+        lab.AutoSize = false; lab.UseMnemonic = false; lab.Text = f.Label;
         lab.SetBounds(x, y + 5, 176, 17);
         TrackBar tb = new TrackBar();
         tb.AutoSize = false; tb.Minimum = 0; tb.Maximum = 255; tb.TickStyle = TickStyle.None; tb.SmallChange = 1; tb.LargeChange = 10;
@@ -97,7 +98,7 @@ internal sealed partial class BuilderForm
         faceBox[nm] = tx; faceBar[nm] = tb;
     }
 
-    /// <summary>A colour is three consecutive bytes (name_R, name_G, name_B): one row with a swatch, the three game names and the three boxes.</summary>
+    /// <summary>A colour is three consecutive bytes (Red, Green, Blue): one row with a swatch, the colour's name and the three boxes.</summary>
     void AddRgb(Panel pan, FaceField fr, FaceField fg, FaceField fb, int y)
     {
         Button sw = new Button();
@@ -105,15 +106,25 @@ internal sealed partial class BuilderForm
         sw.FlatStyle = FlatStyle.Flat; sw.UseVisualStyleBackColor = false; sw.BackColor = MainForm.C_TABOFF; sw.Text = "";
         pan.Controls.Add(sw);
         string prefix = fr.ColorPrefix;
-        tip.SetToolTip(sw, prefix + ": click to pick a colour (writes " + fr.Name + ", " + fg.Name + ", " + fb.Name + ").");
+        string cname = fr.ColorLabel;
+        tip.SetToolTip(sw, cname + ": click to pick a colour (writes " + fr.Label + ", " + fg.Label + ", " + fb.Label + ").");
         sw.Click += delegate { PickColor(prefix); };
         swatch[prefix] = sw;
-        int x = 48;
+        swatchName[prefix] = cname;
+        Label grp = new Label();
+        grp.AutoSize = false; grp.UseMnemonic = false; grp.Text = cname;
+        grp.SetBounds(48, y + 5, 190, 17);
+        pan.Controls.Add(grp);
+        tip.SetToolTip(grp, cname + "   (game fields " + fr.Name + ", " + fg.Name + ", " + fb.Name + ")");
+        int x = 244;
+        string[] chan = new string[] { "Red", "Green", "Blue" };
+        int ci = 0;
         foreach (FaceField f in new FaceField[] { fr, fg, fb })
         {
             Label lab = new Label();
-            lab.AutoSize = false; lab.UseMnemonic = false; lab.Text = f.Name;
-            int w = Tw(f.Name) + 4;
+            string ct = chan[ci++];
+            lab.AutoSize = false; lab.UseMnemonic = false; lab.Text = ct;
+            int w = Tw(ct) + 4;
             lab.SetBounds(x, y + 5, w, 17);
             x += w + 2;
             TextBox tx = new TextBox();
@@ -217,7 +228,8 @@ internal sealed partial class BuilderForm
         SetFaceValue(prefix + "_R", cd.Color.R);
         SetFaceValue(prefix + "_G", cd.Color.G);
         SetFaceValue(prefix + "_B", cd.Color.B);
-        Status(prefix + " set to " + cd.Color.R + ", " + cd.Color.G + ", " + cd.Color.B + ".", "good");
+        string cn2;
+        Status((swatchName.TryGetValue(prefix, out cn2) ? cn2 : prefix) + " set to " + cd.Color.R + ", " + cd.Color.G + ", " + cd.Color.B + ".", "good");
     }
 
     /// <summary>Puts editing.Face / editing.FaceBase into every box, bar and swatch.</summary>
@@ -250,10 +262,10 @@ internal sealed partial class BuilderForm
         int n = editing.Face.Count;
         lookInfo.Text = n == 0 && !editing.FaceBase.HasValue
             ? "no look set"
-            : string.Format("{0} value(s) set{1}", n, editing.FaceBase.HasValue ? " + base row" : "");
+            : string.Format("{0} of {1} face values set{2}", n, LookDefs.All.Length, editing.FaceBase.HasValue ? " + base row" : "");
         tip.SetToolTip(lookInfo, n == 0 && !editing.FaceBase.HasValue
             ? "No face / body values: the AI profile's own face and body are used."
-            : string.Format("{0} face / body value(s) set{1}", n, editing.FaceBase.HasValue ? ", base face row " + editing.FaceBase.Value : ""));
+            : string.Format("{0} of {1} face / body values set{2}. Save writes the missing ones from the game's base face (game attached), so custom_npc.json keeps the full face.", n, LookDefs.All.Length, editing.FaceBase.HasValue ? ", base face row " + editing.FaceBase.Value : ""));
     }
 
     void OnFaceBaseText()
@@ -316,19 +328,18 @@ internal sealed partial class BuilderForm
         Button bRows = Tip(Btn(r, "Face rows"), "Every FaceParam row with its main values and which game CharaInit rows use it. Pick one as 'Base face row'.");
         Button bLog = Tip(Btn(r, "Last apply log"), "What happened each time a build with a look was written into the game.");
         Button bSaveLog = Tip(Btn(r, "Save log to file"), "Writes the check and the log to summoner_look_debug.txt next to Summoner.exe.");
-        Button bBar = Tip(Btn(r, "Boss bar check"), "Are the game's boss health bar functions found safely, and what the last call did.");
 
         r = new Row(g, 74); r.X = 12;
         Lbl(r, "Values in use for field:", false);
-        dbgField = Cmb(r, 240);
+        dbgField = Cmb(r, 280);
         dbgField.DropDownHeight = 24 * 17;
-        foreach (FaceField f in LookDefs.All) dbgField.Items.Add(f.Name);
+        foreach (FaceField f in LookDefs.All) dbgField.Items.Add(f.Label);
         dbgField.SelectedIndex = 0;
-        Button bVals = Tip(Btn(r, "Values in use"), "Which numbers the game's own face rows use for this field (and the most common one). Use it to find real hair / beard / decal numbers and the normal body scale.");
+        Button bVals = Tip(Btn(r, "Values in use"), "Which numbers the game's own face rows use for this field (and the most common one). Use it to find real Hair Style / Beard Style / Tattoo Style numbers and the normal body size.");
         r.X += 20;
         Lbl(r, "Dump face row id:", false);
         dbgRow = Edit(r, "", 80);
-        Button bDump = Tip(Btn(r, "Dump row"), "Every FaceParam field of one row, under the game's names.");
+        Button bDump = Tip(Btn(r, "Dump row"), "Every FaceParam field of one row, under its straightforward name.");
 
         Label h1 = new Label();
         h1.AutoSize = true; h1.Left = 12; h1.Top = 116 + GDY; h1.ForeColor = MainForm.COL_DIM;
@@ -357,7 +368,6 @@ internal sealed partial class BuilderForm
 
         bCheck.Click += delegate { ShowLook("Summoner - Look check", cn.LookCheckReport(ReadForm())); };
         bRows.Click += delegate { Cursor = Cursors.WaitCursor; try { ShowLook("Summoner - Face rows", cn.FaceRowsReport()); } finally { Cursor = Cursors.Default; } };
-        bBar.Click += delegate { ShowLook("Summoner - Boss bar check", main.BossBarReport()); };
         bLog.Click += delegate { ShowLook("Summoner - Look apply log", cn.LookLogText()); };
         bSaveLog.Click += delegate
         {

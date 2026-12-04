@@ -32,7 +32,8 @@ internal static class DataFolder
 "Manage tab and the 'Folder' box of the Custom NPC builder can point anywhere else.\r\n\r\n" +
 "npc.json               characters you can summon by name (same format as Boss Brawl / the Lua script)\r\n" +
 "ai_profiles.json       AI choices (and 'role': 'npc' names) for the custom NPC builder\r\n" +
-"custom_npc.json        saved custom NPC builds (written by the builder's Save button)\r\n" +
+"custom_npc.json        saved custom NPC builds (written by the builder's Save button; every NPC keeps its full face, named like\r\n" +
+"                       'Skin Color Red', 'Hair Style', 'Brow Ridge Height', 'Head Size', grouped by the builder's tabs)\r\n" +
 "unique_ash_of_war.json [ { \"id\": <weapon id>, \"name\": <skill name> }, ... ]\r\n" +
 "weapons.json shields.json armors.json spells.json incantations.json items.json talismans.json ashes_of_war.json\r\n\r\n" +
 "npc.json examples (see npc.example.json):\r\n" +

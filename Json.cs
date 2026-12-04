@@ -6,6 +6,10 @@ namespace ERNPCedits;
 /// <summary>Port of summoner.lua's minimal JSON reader / writer. The tree is made of Dictionary&lt;string, object&gt;,
 /// List&lt;object&gt;, string, double and bool. null values are dropped, exactly like the script's reader, and
 /// trailing commas and a UTF-8 BOM are tolerated.</summary>
+/// <summary>A JSON object that Enc writes in the order its keys were added (every other object is written with sorted keys). Used for the
+/// "face" block of custom_npc.json, so a colour stays Red, Green, Blue and the groups stay in the builder's order.</summary>
+internal sealed class OrderedObject : Dictionary<string, object> { }
+
 internal static class Json
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
@@ -274,6 +278,10 @@ internal static class Json
         {
             foreach (object x in arr) vals.Add(x);
         }
+        else if (dict is OrderedObject)
+        {
+            foreach (KeyValuePair<string, object> kv in dict) { keys.Add(kv.Key); vals.Add(kv.Value); }
+        }
         else if (dict != null)
         {
             List<string> ks = new List<string>(dict.Keys);
@@ -296,7 +304,8 @@ internal static class Json
             parts.Add(isArr ? val : (JStr(keys[i]) + ": " + val));
         }
         string o = isArr ? "[" : "{", c = isArr ? "]" : "}";
-        if (flat) return o + string.Join(", ", parts) + c;
+        bool tall = dict is OrderedObject && vals.Count > 8;      // a long group of plain numbers: one entry per line
+        if (flat && !tall) return o + string.Join(", ", parts) + c;
         return o + "\n" + ind + "  " + string.Join(",\n" + ind + "  ", parts) + "\n" + ind + c;
     }
 }

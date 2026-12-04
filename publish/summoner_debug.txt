@@ -1,0 +1,13 @@
+Summoner world-connection report  2026-12-04 21:03:25
+game version 2.7.0.0   module base 0x7FF60FB70000   size 0x5E09600   eldenring processes: 1
+process: pid 23268  window "ELDEN RING™"  working set 609 MB  started 19:42:02   <- attached
+offsets: PlayerPtr +10EF8  PlayerDirect +1E508  Team +6C  Modules +190  Hp +138
+
+WorldChrMan: 0x7FF6138D9FF8  (eldenring.exe+0x3D69FF8, 1 match)
+(optional) WorldChrManB: 0x7FF6138D9FF8  (eldenring.exe+0x3D69FF8, 1 match)
+ParamPtr: 0x7FF6138F5F58  (eldenring.exe+0x3D85F58, 8 matches)
+(optional) ChrSpawnFlag: 0x7FF6138E48CA  (eldenring.exe+0x3D748CA, 1 match)
+
+candidate global 0x7FF6138D9FF8 (exe+0x3D69FF8): raw value 0x7FF448080000; +10EF8->0x7FF403C31740->0x0; +1E508->0x0; chain no
+
+search: search of 8944 globals found no WorldChrMan yet (is the character loaded in the world?)

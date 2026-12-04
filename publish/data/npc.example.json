@@ -1,0 +1,4 @@
+{
+  "Example Blaidd": [20100000, 20100000, "c2010"],
+  "Example tougher boss": { "param": 21200000, "chr": "c2120", "hp": 2, "fp": 2, "stamina": 2, "poise": 3 }
+}

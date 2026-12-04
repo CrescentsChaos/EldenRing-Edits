@@ -72,7 +72,7 @@ internal sealed class Build
     public Dictionary<int, int> S = new Dictionary<int, int>();       // slot -> id
     public Dictionary<int, int> C = new Dictionary<int, int>();       // slot -> item count
     public Dictionary<int, int> A = new Dictionary<int, int>();       // hand slot -> Ash of War id
-    public Dictionary<string, int> Face = new Dictionary<string, int>();   // FaceParam field name -> byte (0-255); a missing field keeps the base face's value
+    public Dictionary<string, int> Face = new Dictionary<string, int>();   // FaceParam field (game name, see LookDefs) -> byte (0-255); a missing field keeps the base face's value
     public int? FaceBase;                                             // FaceParam row to start from (null = the AI profile's own face)
 
     public Build Copy()
@@ -254,6 +254,10 @@ internal sealed partial class CustomNpc
         return null;
     }
 
+    /// <summary>Face names found in custom_npc.json that match no field ("NPC: name"), filled by FromJson and shown after Load. Such a value
+    /// is not kept, so it is gone from the file on the next Save.</summary>
+    public static readonly List<string> FaceUnknown = new List<string>();
+
     public static Build FromJson(string name, object v)
     {
         if (!Json.IsTable(v)) return null;
@@ -277,13 +281,12 @@ internal sealed partial class CustomNpc
                 if (n.HasValue) b.Stats[st[0]] = n.Value;
             }
         object face = Json.Get(v, "face");
-        Dictionary<string, object> faceObj = face as Dictionary<string, object>;
-        if (faceObj != null)
-            foreach (KeyValuePair<string, object> kv in faceObj)
-            {
-                int? fv = Json.Int(kv.Value);
-                if (fv.HasValue && LookDefs.ByName.ContainsKey(kv.Key)) b.Face[kv.Key] = Math.Max(0, Math.Min(255, fv.Value));
-            }
+        if (face is Dictionary<string, object>)
+        {
+            List<string> unk = new List<string>();
+            LookDefs.FaceFromJson(face, b.Face, unk);                  // straightforward names, grouped or flat; the old game names still load
+            foreach (string u in unk) FaceUnknown.Add(name + ": " + u);
+        }
         int? fbase = Json.Int(Json.Get(v, "faceBase"));
         if (fbase.HasValue && fbase.Value > 0) b.FaceBase = fbase.Value;
         object ashes = Json.Get(v, "ashes");
@@ -378,8 +381,7 @@ internal sealed partial class CustomNpc
         if (ashes.Count > 0) o["ashes"] = ashes;
         if (b.Face.Count > 0)
         {
-            Dictionary<string, object> fo = new Dictionary<string, object>();
-            foreach (FaceField ff in LookDefs.All) { int fv; if (b.Face.TryGetValue(ff.Name, out fv)) fo[ff.Name] = fv; }
+            Dictionary<string, object> fo = LookDefs.FaceToJson(b.Face);     // grouped, straightforward names
             if (fo.Count > 0) o["face"] = fo;
         }
         if (b.FaceBase.HasValue) o["faceBase"] = b.FaceBase.Value;
@@ -536,6 +538,7 @@ internal sealed partial class CustomNpc
     public bool LoadBuilds(out string info)
     {
         Builds = new Dictionary<string, Build>(); Names = new List<string>();
+        FaceUnknown.Clear();
         string path = FilePath(FILES["builds"]);
         if (!File.Exists(path)) { info = FILES["builds"] + " not found (it is created by Save)"; return false; }
         object obj;
@@ -560,11 +563,17 @@ internal sealed partial class CustomNpc
         Names = new List<string>(Builds.Keys);
         Names.Sort(StringComparer.OrdinalIgnoreCase);
         info = Names.Count.ToString();
+        if (FaceUnknown.Count > 0)
+            info += "  (" + FaceUnknown.Count + " face name(s) not recognised and ignored, first: " + FaceUnknown[0] + ")";
         return true;
     }
 
+    /// <summary>What the last SaveBuilds did about face data (see CompleteFaces); null = nothing to say.</summary>
+    public string LastFaceNote;
+
     public bool SaveBuilds(out string result)
     {
+        try { string fn; CompleteFaces(out fn); LastFaceNote = fn; } catch (Exception) { LastFaceNote = null; }
         Dictionary<string, object> obj = new Dictionary<string, object>();
         foreach (string n in Names) obj[n] = ToJson(Builds[n]);
         string path = FilePath(FILES["builds"]);

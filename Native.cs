@@ -4,7 +4,7 @@ namespace ERNPCedits;
 
 internal static class Native
 {
-    public const uint ACCESS = 0x0002 | 0x0008 | 0x0010 | 0x0020 | 0x0400;   // CREATE_THREAD | VM_OPERATION | VM_READ | VM_WRITE | QUERY_INFORMATION
+    public const uint ACCESS = 0x0008 | 0x0010 | 0x0020 | 0x0400;   // VM_OPERATION | VM_READ | VM_WRITE | QUERY_INFORMATION
     public const uint MEM_COMMIT = 0x1000, MEM_RESERVE = 0x2000, MEM_RELEASE = 0x8000;
     public const uint PAGE_EXECUTE_READWRITE = 0x40, PAGE_READWRITE = 0x04;
 
@@ -45,12 +45,6 @@ internal static class Native
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool VirtualProtectEx(IntPtr h, IntPtr addr, UIntPtr size, uint newProt, out uint oldProt);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern IntPtr CreateRemoteThread(IntPtr h, IntPtr attr, UIntPtr stack, IntPtr start, IntPtr param, uint flags, out uint id);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern uint WaitForSingleObject(IntPtr h, uint ms);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     public static extern bool FlushInstructionCache(IntPtr h, IntPtr addr, UIntPtr size);

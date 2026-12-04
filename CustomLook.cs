@@ -9,8 +9,9 @@ internal sealed class LookPreset
     public Dictionary<string, int> V = new Dictionary<string, int>();
 }
 
-/// <summary>Look-alike presets. They only set what is certain (colours, body scale); style numbers (hair_partsId, beard_partsId,
-/// decal_partsId ...) are different per game, so the Look debug tab can list which ones exist (Face rows / Values in use).</summary>
+/// <summary>Look-alike presets. They only set what is certain (colours, body size); style numbers (Hair Style, Beard Style,
+/// Tattoo Style ...) are different per game, so the Look debug tab can list which ones exist (Face rows / Values in use).
+/// The preset values are keyed by the game's own field names (internal); the builder shows the straightforward names.</summary>
 internal static class LookPresets
 {
     public static readonly List<LookPreset> All = Make();
@@ -35,7 +36,7 @@ internal static class LookPresets
 
         LookPreset m = New("Marika",
             "Colours (gold skin, blonde hair, golden eyes) and longer legs. Hair style, gender and face shape are numbers: pick a female 'Base face row' " +
-            "(Files and Debug > Face rows) and set hair_partsId.");
+            "(Files and Debug > Face rows) and set Hair Style.");
         Rgb(m, "skin_color", 232, 196, 132);
         Rgb(m, "hair_color", 238, 204, 108);
         Rgb(m, "eyebrow_color", 214, 176, 90);
@@ -46,8 +47,8 @@ internal static class LookPresets
         l.Add(m);
 
         LookPreset q = New("Miquella",
-            "Colours (pale skin, golden hair) and a slight body with a larger head. Pick a young base face and hair_partsId yourself. " +
-            "Body numbers assume normal is about 128: check with Files and Debug > Values in use (chrBodyScaleHead).");
+            "Colours (pale skin, golden hair) and a slight body with a larger head. Pick a young base face and a Hair Style yourself. " +
+            "Body numbers assume normal is about 128: check with Files and Debug > Values in use (Head Size).");
         Rgb(q, "skin_color", 246, 230, 218);
         Rgb(q, "hair_color", 250, 226, 142);
         Rgb(q, "eyebrow_color", 232, 204, 120);
@@ -58,8 +59,8 @@ internal static class LookPresets
         l.Add(q);
 
         LookPreset k = New("Kratos",
-            "Colours (ashen skin, brown beard, red decal) and a very large chest and arms. Baldness, beard shape and the face paint are numbers: set " +
-            "hair_partsId, beard_partsId, decal_partsId (Files and Debug > Values in use). Body numbers assume normal is about 128.");
+            "Colours (ashen skin, brown beard, red tattoo) and a very large chest and arms. Baldness, beard shape and the face paint are numbers: set " +
+            "Hair Style, Beard Style, Tattoo Style (Files and Debug > Values in use). Body numbers assume normal is about 128.");
         Rgb(k, "skin_color", 206, 198, 192);
         Rgb(k, "hair_color", 50, 42, 38);
         Rgb(k, "beard_color", 70, 48, 40);
@@ -71,7 +72,7 @@ internal static class LookPresets
         l.Add(k);
 
         LookPreset j = New("Joker",
-            "Colours (pale skin, black hair, grey eyes) and a lean body. The hair style is a hair_partsId number you pick; the black coat comes " +
+            "Colours (pale skin, black hair, grey eyes) and a lean body. The hair style is a Hair Style number you pick; the black coat comes " +
             "from the Equipment tab. Body numbers assume normal is about 128.");
         Rgb(j, "skin_color", 238, 224, 214);
         Rgb(j, "hair_color", 24, 22, 24);
@@ -290,7 +291,7 @@ internal sealed partial class CustomNpc
             int v;
             if (!b.Face.TryGetValue(f.Name, out v) || f.Off >= row.Length) continue;
             byte nv = (byte)Math.Max(0, Math.Min(255, v));
-            if (LookVerbose) det.Append("\n      ").Append(f.Name).Append(" (+").Append(f.Off.ToString("X2")).Append("): ").Append(row[f.Off]).Append(" -> ").Append(nv);
+            if (LookVerbose) det.Append("\n      ").Append(f.Label).Append(" (+").Append(f.Off.ToString("X2")).Append("): ").Append(row[f.Off]).Append(" -> ").Append(nv);
             row[f.Off] = nv;
             changed++;
         }
@@ -325,6 +326,49 @@ internal sealed partial class CustomNpc
     void ForgetFaces()
     {
         faceBackups.Clear(); faceOf.Clear(); faceCursor = 0; faceSize = 0; faceRefd = null; faceCands = null;
+    }
+
+    // ---------------------------------------------------------------- complete faces (custom_npc.json keeps every face value)
+    /// <summary>Makes every saved NPC hold its complete face. Each face field a build has no value for is read from the face that build starts
+    /// from in the game (its Base face row, or the AI profile's own face), so custom_npc.json keeps all face data of every NPC and nothing is
+    /// lost if the face behind it changes. A value a build already has is never touched. Needs the game attached (load into the world).
+    /// Returns how many NPCs were completed; note says what happened (null = nothing to say).</summary>
+    public int CompleteFaces(out string note)
+    {
+        note = null;
+        int total = LookDefs.All.Length;
+        List<string> incomplete = new List<string>();
+        foreach (string n in Names) if (LookDefs.Missing(Builds[n].Face) > 0) incomplete.Add(n);
+        if (incomplete.Count == 0)
+        {
+            if (Names.Count > 0) note = "all " + Names.Count + " saved NPC(s) hold their full face (" + total + " values)";
+            return 0;
+        }
+        if (E == null)
+        {
+            note = incomplete.Count + " saved NPC(s) do not hold their full face yet: attach to the game (load into the world) and press Save again";
+            return 0;
+        }
+        int done = 0, values = 0, failed = 0;
+        string why = null;
+        foreach (string n in incomplete)
+        {
+            Build b = Builds[n];
+            string info;
+            Dictionary<string, int> baseFace = null;
+            try { baseFace = ReadBaseFace(b, out info); }
+            catch (Exception ex) { info = ex.Message; }
+            if (baseFace == null) { failed++; if (why == null) why = n + ": " + info; continue; }
+            int added = 0;
+            foreach (KeyValuePair<string, int> kv in baseFace)
+                if (!b.Face.ContainsKey(kv.Key)) { b.Face[kv.Key] = kv.Value; added++; }
+            if (added > 0) { done++; values += added; }
+        }
+        List<string> parts = new List<string>();
+        if (done > 0) parts.Add("full face written for " + done + " NPC(s) (+" + values + " values read from the game)");
+        if (failed > 0) parts.Add(failed + " NPC(s) could not be completed (" + why + ")");
+        if (parts.Count > 0) note = string.Join("; ", parts);
+        return done;
     }
 
     // ---------------------------------------------------------------- reading faces (for "Fill from game" and the reports)
@@ -491,7 +535,8 @@ internal sealed partial class CustomNpc
             }
             o.Add("");
         }
-        o.Add("row id     face_partsId  hair_partsId  beard_partsId  eyebrow_partsId  age  gender  skin R,G,B       decal_partsId  used by CharaInit rows");
+        o.Add(string.Format("{0,-10} {1,-13} {2,-13} {3,-14} {4,-16} {5,-4} {6,-7} {7,-16} {8,-14} {9}", "row id", "Face Type", "Hair Style", "Beard Style",
+            "Eyebrow Style", "Age", "Gender", "Skin R,G,B", "Tattoo Style", "used by CharaInit rows"));
         List<int> ids;
         byte[][] data = ReadAllFaceRows(frows, fsz, out ids);
         for (int i = 0; i < ids.Count; i++)
@@ -517,7 +562,8 @@ internal sealed partial class CustomNpc
     public string FaceValuesReport(string field)
     {
         FaceField f;
-        if (field == null || !LookDefs.ByName.TryGetValue(field.Trim(), out f)) return "Pick a FaceParam field name first.";
+        f = field == null ? null : LookDefs.Find(field.Trim());
+        if (f == null) return "Pick a face field first.";
         Dictionary<int, long> frows; long ftbl; int fsz; string why;
         if (!FaceTable(out frows, out ftbl, out fsz, out why)) return "Cannot read face rows: " + why;
         Dictionary<int, long> init = RowsOf(PARAM_INDEX, false);
@@ -536,7 +582,7 @@ internal sealed partial class CustomNpc
             total++;
         }
         List<string> o = new List<string>();
-        o.Add(string.Format("VALUES IN USE   {0}  (FaceParam +{1:X2}) over {2} face rows", f.Name, f.Off, total));
+        o.Add(string.Format("VALUES IN USE   {0}  (FaceParam +{1:X2}, game name {2}) over {3} face rows", f.Label, f.Off, f.Name, total));
         o.Add("value   rows   example row ids (* = used by a game NPC)");
         int mostV = -1, mostN = 0;
         foreach (KeyValuePair<int, List<int>> kv in byVal)
@@ -560,17 +606,17 @@ internal sealed partial class CustomNpc
         if (row == null) return "Could not read FaceParam row " + rowId + ".";
         List<string> o = new List<string>();
         o.Add(string.Format("FACEPARAM ROW {0}   (address {1}, {2} bytes)", rowId, X(addr), fsz));
-        foreach (string tab in new string[] { "face", "hair", "body", "shape" })
+        foreach (string tab in LookDefs.TabIds)
             foreach (string sec in LookDefs.SectionsOf(tab))
             {
                 o.Add("");
                 o.Add("[" + sec + "]");
                 List<FaceField> fl = LookDefs.InSection(tab, sec);
-                for (int i = 0; i < fl.Count; i += (tab == "shape" ? 4 : 1))
+                for (int i = 0; i < fl.Count; i += (tab == "shape" ? 3 : 1))
                 {
                     List<string> cells = new List<string>();
-                    for (int k = i; k < Math.Min(fl.Count, i + (tab == "shape" ? 4 : 1)); k++)
-                        cells.Add(string.Format("{0,-24} {1,3}", fl[k].Name, row[fl[k].Off]));
+                    for (int k = i; k < Math.Min(fl.Count, i + (tab == "shape" ? 3 : 1)); k++)
+                        cells.Add(string.Format("{0,-30} {1,3}", fl[k].Label, row[fl[k].Off]));
                     o.Add("  " + string.Join("   ", cells));
                 }
             }

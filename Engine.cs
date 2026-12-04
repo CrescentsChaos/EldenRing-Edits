@@ -99,8 +99,6 @@ internal sealed class Fighter
     public Dictionary<string, double> StatBase;
     public int StatFix;
     public AnimState An;
-    public int? BarEntity;                       // entity id this character was given for the boss bar
-    public int BarAt;                            // tick at which the bar is shown (0 = nothing pending)
 }
 
 internal sealed class SpawnCur
@@ -116,10 +114,6 @@ internal sealed class SpawnCur
 internal sealed class Engine
 {
     // ---- constants (K.*)
-    public bool BossBarOn;                              // main window: "Show boss health bar on summons"
-    BossBar bar;
-    int nextEntity = 1;
-    public BossBar Bar { get { if (bar == null) bar = new BossBar(G); return bar; } }
     public const int MAX_COPIES = 10;
     public const double DEFAULT_DIST = 8;
     public const int FOLLOW_RING = 4;
@@ -173,34 +167,13 @@ internal sealed class Engine
         try
         {
             if (Spawning) Step();
-            if (Summons.Count > 0) { Monitor(); ApplyTeams(); BarTick(); }
+            if (Summons.Count > 0) { Monitor(); ApplyTeams(); }
             if (TickCount < LureUntil && TickCount % 5 == 0) LureStep();
         }
         catch (Exception ex)
         {
             if (!errShown) { errShown = true; SetStatus("Internal error: " + ex.Message, "bad"); }
         }
-    }
-
-    void BarTick()
-    {
-        foreach (Fighter f in Summons)
-        {
-            if (f.BarAt == 0 || TickCount < f.BarAt) continue;
-            f.BarAt = 0;
-            if (!f.BarEntity.HasValue) continue;
-            string err;
-            if (Bar.Show(f.BarEntity.Value, 0, out err)) SetStatus(SummonLabel(f) + ": boss health bar requested.", "good");
-            else SetStatus("Boss health bar: " + err, "bad");
-        }
-    }
-
-    void BarHide(Fighter f)
-    {
-        if (f == null || !f.BarEntity.HasValue) return;
-        f.BarEntity = null; f.BarAt = 0;
-        string err;
-        try { Bar.Hide(out err); } catch (Exception) { }
     }
 
     public int QueueLength { get { return Jobs.Count + (Current != null ? 1 : 0); } }
@@ -488,7 +461,6 @@ internal sealed class Engine
         }
         if (Current != null && Current.Job != null && Current.Job.Replace == f) Current = null;
         foreach (Fighter o in Summons) if (o.Owner == f) o.Owner = null;
-        BarHide(f);
         Summons.Remove(f);
     }
 
@@ -504,7 +476,7 @@ internal sealed class Engine
     public int KillAndClearAll()
     {
         int n = 0;
-        foreach (Fighter f in Summons) { if (KillOne(f)) n++; BarHide(f); }
+        foreach (Fighter f in Summons) if (KillOne(f)) n++;
         Summons = new List<Fighter>();
         Jobs = new List<SummonJob>(); Current = null; Spawning = false;
         return n;
@@ -588,7 +560,6 @@ internal sealed class Engine
     {
         ex = ey = ez = 0;
         if (W.SpawnStruct == 0) return false;
-        if (BossBarOn && !j.Companion && !j.Entity.HasValue) j.Entity = BossBar.ENTITY_BASE + (nextEntity++);
         if (j.Custom != null)
         {
             string err; int? npcSlot;
@@ -798,7 +769,6 @@ internal sealed class Engine
         ApplyHpScale(f, false);
         StatScale(f, false); f.StatFix = HPFIX_TICKS;
         if (f.God) SetGod(cur, true);
-        if (BossBarOn && j.Entity.HasValue && j.Entity.Value >= BossBar.ENTITY_BASE && !j.Companion) { f.BarEntity = j.Entity; f.BarAt = TickCount + 5; }
         return f;
     }
 
