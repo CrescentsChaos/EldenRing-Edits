@@ -45,6 +45,8 @@ internal static class DataFolder
 "                       is copied onto the weapon wearing the skill, so the skill's attacks actually hit. Left out = same as id;\r\n" +
 "                       0 = do not touch the weapon's own behaviour set.\r\n" +
 "weapons.json shields.json armors.json spells.json incantations.json items.json talismans.json ashes_of_war.json\r\n\r\n" +
+"                       Animations: every entry (and each phase / companion) can hold  \"anim\": { \"saved\": [ { \"id\": 3000, \"name\": \"Spawn\" } ] }.\r\n" +
+"                       ERedits fills it (Manage > Record animations, or Save seen anims) and you give the animations names: play them by id or name.\r\n" +
 "npc.json examples (see npc.example.json):\r\n" +
 "  { \"Blaidd\": [20100000, 20100000, \"c2010\"] }\r\n" +
 "  { \"Malenia\": { \"param\": 21200000, \"chr\": \"c2120\", \"hp\": 2, \"phase2\": 21201000 } }\r\n" +

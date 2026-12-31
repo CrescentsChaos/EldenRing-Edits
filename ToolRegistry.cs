@@ -14,6 +14,7 @@ internal static class ToolRegistry
         l.Add(new BossesTool());          // boss revival (data\bosses.json)
         l.Add(new HitboxesTool());        // part 4
         l.Add(new MeshViewersTool());     // part 4
+        l.Add(new CheatsTool());          // the table's player cheats (code patches, game calls, flags)
         l.Add(new CustomUiTool());        // custom elements + app icon
         return l;
     }

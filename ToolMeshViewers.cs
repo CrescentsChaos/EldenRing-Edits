@@ -50,8 +50,17 @@ internal sealed class MeshViewersTool : ToolPage
     // Hide Models writes 0 to these draw-group bytes (offsets from GroupMask): Show Map, every Show Geom Lv, Show Chr and Show Grass
     static readonly int[] HideOffsets = new int[] { -8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 8 };
 
+    // Hide my character only: the table's "Model depth (Character Size)" - three floats (x, height, z) at [character + 58] + 2D4 / 2D8 / 2DC -
+    // is written to a tiny value for the player's character alone. The game resets it on some animations (and a new character appears after a
+    // teleport or a load), so a keeper writes it again about 40 times a second. The original values are put back when unticked / on close.
+    const int SizeBase = 0x2D4;
+    const float HiddenSize = 0.0001f;
+    const string PlayerKeeper = "meshviewers.hideplayer";
+    readonly float[] playerSize = new float[] { 1f, 1f, 1f };
+    volatile bool playerHidden;
+
     DrawSwitches sw;
-    UiCheck chkA, chkB, chkHide;
+    UiCheck chkA, chkB, chkHide, chkHidePlayer;
     bool syncing;
     bool patchedByUs;
     readonly Dictionary<int, byte> hidden = new Dictionary<int, byte>();
@@ -97,6 +106,9 @@ internal sealed class MeshViewersTool : ToolPage
         chkHide = kit.Check(r, "Hide Models", false,
             "Sets the table's draw-group bytes Show Map, Show Geom Lv1 - Lv11, Show Chr and Show Grass to 0 and puts them back when unticked.");
         chkHide.CheckedChanged += delegate { HideToggled(); };
+        chkHidePlayer = kit.Check(r, "Hide my character only", false,
+            "Hides only your own character's model (enemies, NPCs, summons and the map stay visible). It shrinks your character's model with the table's \"Model depth (Character Size)\" values and keeps them there; unticking puts the old size back. Load into the world first.");
+        chkHidePlayer.CheckedChanged += delegate { HidePlayerToggled(); };
 
         Card cg = kit.AddCard(content, "Draw groups", "Every draw-group byte of the table's GroupMask/Hitbox by Pavuk. Ticked = the byte is not 0 (shown). Use these to hide or show one kind of thing.", Ic.Sliders);
         r = kit.Row(cg);
@@ -193,12 +205,73 @@ internal sealed class MeshViewersTool : ToolPage
         Say(ok ? ("Hide Models " + (want ? "ON." : "off.")) : ("Hide Models " + (want ? "ON" : "off") + ", but some bytes could not be read or written."), ok ? null : "bad");
     }
 
+    // ------------------------------------------------------------------ hide my character only
+    static long ModelOf(GameTools t, long chr)
+    {
+        return chr == 0 ? 0 : t.G.ReadPtr(chr + 0x58);
+    }
+
+    void HidePlayerToggled()
+    {
+        if (syncing) return;
+        bool want = chkHidePlayer.Checked;
+        GameTools t = T;
+        if (t == null) { Revert(chkHidePlayer, want); Say("Start Elden Ring first - ERedits is not attached to the game yet.", "bad"); return; }
+        long chr = t.W.PlayerChr;
+        long m = ModelOf(t, chr);
+        if (m == 0) { Revert(chkHidePlayer, want); Say("Hide my character: load into the game world first (your character's model was not found).", "bad"); return; }
+        if (want)
+        {
+            float[] now = new float[3];
+            for (int i = 0; i < 3; i++)
+            {
+                float? v = t.G.ReadF32(m + SizeBase + 4 * i);
+                if (!v.HasValue) { Revert(chkHidePlayer, want); Say("Hide my character: the model size could not be read.", "bad"); return; }
+                now[i] = v.Value;
+            }
+            if (!playerHidden)                                       // keep the real size, never the already-shrunk one
+                for (int i = 0; i < 3; i++) playerSize[i] = (now[i] > 0.01f && now[i] < 100f) ? now[i] : 1f;
+            playerHidden = true;
+            t.SetKeeper(PlayerKeeper, delegate { KeepPlayerHidden(t); });
+            KeepPlayerHidden(t);
+            Say("Your character is hidden (only your model; everything else is drawn as usual).", null);
+        }
+        else
+        {
+            playerHidden = false;
+            t.SetKeeper(PlayerKeeper, null);
+            RestorePlayerSize(t);
+            Say("Your character is visible again.", null);
+        }
+    }
+
+    void KeepPlayerHidden(GameTools t)
+    {
+        if (!playerHidden) return;
+        long m = ModelOf(t, t.W.PlayerChr);
+        if (m == 0) return;                                          // teleport / loading screen: try again next time
+        for (int i = 0; i < 3; i++)
+        {
+            long a = m + SizeBase + 4 * i;
+            float? v = t.G.ReadF32(a);
+            if (!v.HasValue || Math.Abs(v.Value - HiddenSize) > 0.00001f) t.G.WriteF32(a, HiddenSize);
+        }
+    }
+
+    void RestorePlayerSize(GameTools t)
+    {
+        long m = ModelOf(t, t.W.PlayerChr);
+        if (m == 0) return;
+        for (int i = 0; i < 3; i++) t.G.WriteF32(m + SizeBase + 4 * i, playerSize[i]);
+    }
+
     // ------------------------------------------------------------------ attach / tick / close
     public override void OnAttach(GameTools t) { t.Prewarm(Symbols); }
 
     public override void OnDetach()
     {
         patchedByUs = false;
+        playerHidden = false;
         hidden.Clear();
     }
 
@@ -206,6 +279,16 @@ internal sealed class MeshViewersTool : ToolPage
     {
         GameTools t = T;
         if (t == null) return;
+        try
+        {
+            if (playerHidden)
+            {
+                playerHidden = false;
+                t.SetKeeper(PlayerKeeper, null);
+                RestorePlayerSize(t);
+            }
+        }
+        catch (Exception) { }
         try
         {
             long site = CollisionPatch.Site(t, false);
@@ -234,6 +317,7 @@ internal sealed class MeshViewersTool : ToolPage
         syncing = true;
         try
         {
+            if (chkHidePlayer.Checked != playerHidden) chkHidePlayer.Checked = playerHidden;
             long site = CollisionPatch.Site(t, false);
             if (site != 0)
             {

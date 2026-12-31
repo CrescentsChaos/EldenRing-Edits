@@ -13,7 +13,7 @@ internal sealed partial class BuilderForm : Form
     readonly ToolTip tip = Theme.MakeTip();
     Kit kit;
 
-    TextBox name, aiSearch, level, hp, npcId, team, search, up, countBox, cid, folder, faceBase;
+    TextBox name, aiSearch, level, hp, npcId, team, scale, search, up, countBox, cid, folder, faceBase;
     TabStrip tabs;
     NoteLabel lookInfo;
     readonly Dictionary<string, TextBox> stat = new Dictionary<string, TextBox>();
@@ -36,6 +36,8 @@ internal sealed partial class BuilderForm : Form
 
     int sel;
     bool busy;
+    int layoutDepth;                                        // LayoutAll is re-entered by the resizes it causes itself
+    bool layoutAgain, autoMax;
     List<AiEntry> aiAll = new List<AiEntry>();
     List<AiEntry> aiList = new List<AiEntry>();
     List<PickEntry> res = new List<PickEntry>();
@@ -47,10 +49,15 @@ internal sealed partial class BuilderForm : Form
         if (editing == null) editing = CustomNpc.NewBuild("My NPC");
         Theme.StyleForm(this);
         Text = "Custom NPC builder - ERedits " + MainForm.VERSION;
-        Rectangle wa = Screen.PrimaryScreen != null ? Screen.PrimaryScreen.WorkingArea : new Rectangle(0, 0, 1920, 1080);
-        ClientSize = new Size(Math.Min(Theme.S(1120), wa.Width - Theme.S(40)), Math.Min(Theme.S(900), wa.Height - Theme.S(60)));
-        MinimumSize = new Size(Math.Min(Theme.S(1000), wa.Width - Theme.S(20)), Math.Min(Theme.S(740), wa.Height - Theme.S(20)));
-        StartPosition = FormStartPosition.CenterScreen;
+        // The size is the OUTER size (title bar included), so the window always fits the screen it opens on - the screen of the main
+        // window, not just the primary one. FitMinimum() later raises the minimum to what the Equipment page really needs.
+        Rectangle wa = WorkArea(main);
+        int outerW = Math.Min(Theme.S(1180), wa.Width - Theme.S(20));
+        int outerH = Math.Min(Theme.S(940), wa.Height - Theme.S(20));
+        StartPosition = FormStartPosition.Manual;
+        Size = new Size(outerW, outerH);
+        Location = new Point(wa.X + (wa.Width - outerW) / 2, wa.Y + (wa.Height - outerH) / 2);
+        MinimumSize = new Size(Math.Min(Theme.S(1000), wa.Width), Math.Min(Theme.S(700), wa.Height));
         kit = new Kit(tip);
         Build_();
         Reload();
@@ -62,6 +69,17 @@ internal sealed partial class BuilderForm : Form
     }
 
     // ------------------------------------------------------------------ helpers
+    static Rectangle WorkArea(Control near)
+    {
+        try
+        {
+            Screen sc = (near != null && near.IsHandleCreated) ? Screen.FromControl(near) : Screen.PrimaryScreen;
+            if (sc != null) return sc.WorkingArea;
+        }
+        catch (Exception) { }
+        return new Rectangle(0, 0, 1920, 1080);
+    }
+
     void Status(string msg, string kind)
     {
         if (status == null || msg == null) return;
@@ -177,6 +195,8 @@ internal sealed partial class BuilderForm : Form
         bottomBar.Controls.Add(status);
 
         Resize += delegate { LayoutAll(); };
+        topStack.SizeChanged += delegate { LayoutAll(); };          // the top card wraps / grows: the tab strip below it has to follow
+        Shown += delegate { LayoutAll(); BeginInvoke(new Action(LayoutAll)); };   // once more when the window is really on screen
         equipPage.Resize += delegate { LayoutEquip(); };
         aiStack.SizeChanged += delegate { LayoutEquip(); };
 
@@ -277,6 +297,7 @@ internal sealed partial class BuilderForm : Form
         hp = kit.Field(r, "HP x", "1", 70, null);
         npcId = kit.Field(r, "NPC id (override)", "", 130, "none", "An exact NpcParam id. It wins over the AI picked in the list.");
         team = kit.Field(r, "Team ID", "", 80, "auto", "Optional team id for this build.");
+        scale = kit.Field(r, "Size x", "", 80, "1", "Makes the NPC bigger or smaller: 1 = normal, 0.5 = half size, 2 = double. The model is scaled in the game and the hitbox (the NPC row's hit height / radius) is scaled with it.");
         r = kit.Row(ca);
         foreach (string[] st in CustomNpc.STATS)
             stat[st[0]] = kit.Field(r, st[1], "", 72, "AI's", "Blank = keep the AI row's own value.");
@@ -377,6 +398,40 @@ internal sealed partial class BuilderForm : Form
 
     void LayoutAll()
     {
+        if (layoutDepth > 0) { layoutAgain = true; return; }
+        layoutDepth++;
+        try
+        {
+            int guard = 0;
+            do { layoutAgain = false; LayoutAllCore(); } while (layoutAgain && ++guard < 3);
+        }
+        finally { layoutDepth--; }
+    }
+
+    /// <summary>The Equipment page does not scroll, so the window must not become shorter than that page needs (below that its lists were
+    /// cut off until the window was enlarged). On a screen too small for it the window opens maximized.</summary>
+    void FitMinimum()
+    {
+        if (equipPage == null || aiStack == null || pickTop == null || pickBottom == null) return;
+        if (WindowState == FormWindowState.Minimized) return;
+        Rectangle wa = WorkArea(this);
+        int pageNeed = aiStack.Height + Theme.S(4)
+                     + Math.Max(Theme.S(240), Theme.S(44) + pickTop.Height + Theme.S(10) + Theme.S(110) + Theme.S(10) + pickBottom.Height + Theme.S(14))
+                     + Theme.S(12);
+        int clientNeed = header.Height + topStack.Height + Theme.S(44) + pageNeed + Theme.S(100);
+        int outerNeed = clientNeed + (Height - ClientSize.Height);
+        int minW = Math.Min(Theme.S(1000), wa.Width);
+        int minH = Math.Min(outerNeed, wa.Height);
+        if (MinimumSize.Width != minW || MinimumSize.Height != minH) MinimumSize = new Size(minW, minH);
+        if (outerNeed > wa.Height && WindowState == FormWindowState.Normal && !autoMax)
+        {
+            autoMax = true;
+            WindowState = FormWindowState.Maximized;
+        }
+    }
+
+    void LayoutAllCore()
+    {
         if (header == null || topStack == null || tabs == null || pagesHost == null || bottomBar == null) return;
         int W = ClientSize.Width, H = ClientSize.Height;
         header.SetBounds(0, 0, W, header.Height);
@@ -393,6 +448,7 @@ internal sealed partial class BuilderForm : Form
         pagesHost.SetBounds(0, y, W, Math.Max(10, H - bh - y));
         foreach (Control p in tabPages) p.SetBounds(0, 0, pagesHost.Width, pagesHost.Height);
         LayoutEquip();
+        FitMinimum();
     }
 
     void LayoutEquip()
@@ -448,6 +504,7 @@ internal sealed partial class BuilderForm : Form
         level.Text = b.Level.HasValue ? b.Level.Value.ToString() : "";
         hp.Text = b.Hp.ToString(CultureInfo.InvariantCulture);
         team.Text = b.Team.HasValue ? b.Team.Value.ToString() : "";
+        scale.Text = b.Scale.HasValue ? b.Scale.Value.ToString("0.####", CultureInfo.InvariantCulture) : "";
         foreach (string[] st in CustomNpc.STATS)
         {
             int v;
@@ -521,6 +578,8 @@ internal sealed partial class BuilderForm : Form
         b.Level = CnInt(level.Text.Trim());
         b.Team = CnInt(team.Text.Trim());
         if (b.Team.HasValue) b.Team = Math.Max(0, Math.Min(63, b.Team.Value));
+        double? sz = MainForm.ParseNum(scale.Text);
+        b.Scale = (sz.HasValue && sz.Value > 0 && Math.Abs(sz.Value - 1.0) > 0.0005) ? (double?)Math.Max(0.05, Math.Min(20.0, sz.Value)) : null;
         double? h = MainForm.ParseNum(hp.Text);
         b.Hp = h ?? 1;
         if (b.Hp <= 0) b.Hp = 1;

@@ -212,3 +212,91 @@ ERedits 2.2 - BOSSES TAB (boss revival)
                them under the list. If you know the right flag for one of them, fix its offset in bosses.json.
   NOT TESTED in the live game by the author of this change (no compiler / game available): build.bat, then try Revive on one boss, rest at a
   grace, and check the State column. If the tab says EventFlagMan was not found, Player tab > Show addresses lists the signatures.
+
+
+ERedits - SUMMON LIMITS, CUSTOM NAMES AND BUILDER WINDOW
+  Summon count   One request now takes up to 40 copies (was 10); press Summon again for more, there is no limit on the total. Copies stand on
+                 rings about 2.6 m apart (a ring that would be more crowded is split into outer rings), so a large group no longer stands inside
+                 each other. The follow ring around you spreads the same way.
+  Finding the    The new character used to be looked for in the first 64 entries of the game's character array only, and any unclaimed character
+  new character  near the expected spot could be taken for it (a world enemy then ended up as your "summon"). Now the array is read in full, the
+                 characters that exist are noted just before the spawn request, and only a NEW character near the spot is accepted. The old rule is
+                 used only for the second half of the wait, as a fallback. The wait for one spawn is 12 s (was 8 s).
+  Table quirk    The table's spawn script writes a flag into the character array at a wrong place from the third spawn on (it adds the old index to
+                 the new one); that could land on a living character's entry. ERedits now writes it only into the right slot and only when empty.
+  Spare rows     Spare CharaInit and NPC rows used to be handed out once per build for the whole session, so after as many different builds as there
+                 were rows the next ones got the AI's name (no spare NPC row) or, worse, shared the FIRST CharaInit row (two builds overwrote each
+                 other's equipment). Now a row stays with its build only while a character of that build is alive or queued; after that the row
+                 goes to the next build. Copies of one build always share one row. What stays limited is the number of DIFFERENT custom builds
+                 alive at the same time: it equals the number of rows in custom_slots.json ("charaInit" / "npcSlots"). If you need more at once,
+                 add rows that exist in your game there. When none is free the status line now says so (and which builds hold them) instead of
+                 silently showing the AI's name.
+  Custom names   The status line says why a custom NPC shows the AI's name: no "npcSlots" in custom_slots.json, none of the listed rows exist,
+                 all rows busy, or the row could not be written. A name longer than the spare row's text is still cut (the game's text cannot
+                 grow) and the status says to what length. Two rows with the same name text are no longer both kept (the second one would
+                 have silently got the first one's name). Giving a spare row to another build re-uses the memory places found before instead of
+                 searching the game's memory again (the first name still needs the search; later ones are instant).
+  Builder window The window size is now the OUTER size and is chosen on the screen of the main window (it was the client size on the primary
+                 screen, so the bottom could be off screen). The tab strip below the top card is repositioned whenever that card changes height
+                 (before only when the window was resized, so tabs stayed under it until you reshaped the window), and the layout is run again
+                 once the window is shown. The Equipment page cannot scroll, so the window's minimum height is raised to what it needs; on a
+                 screen too small for that the builder opens maximized.
+  NOT TESTED in the live game by the author of this change (no compiler / game available): build.bat first. Then summon 12-20 copies of one
+  NPC, then several different custom builds one after another, and open the builder on a small or scaled screen. If a spawn still fails, send
+  ERedits_debug.txt and the status text.
+
+
+ERedits - NAMED ANIMATIONS IN npc.json, AND "HIDE MY CHARACTER ONLY"
+=====================================================================
+  Animations in npc.json   Every animation a summon plays can be kept inside npc.json, in the entry of the character that played it, so
+                           the ids are there to use later (play them again, put them in "play" / "stuck", look them up) instead of being
+                           guessed or kept in another document. It is added to the same "anim" object the entry already has:
+
+      "Messmer the Impaler": {
+        "param": 53100000, "think": 53100000, "chr": "c5310",
+        "phase2": {
+          "param": 53101000, "think": 53101000, "chr": "c5310",
+          "anim": { "stuck": [], "play": [], "delay": 2,
+                    "saved": [ { "id": 4000, "name": "Phase 2 fire" } ] },
+          "with": [ { "name": "Messmer's Serpent", "param": 54100000, "chr": "c5410",
+                      "anim": { "stuck": [], "play": [], "saved": [ { "id": 7000, "name": "Serpent bite" } ] } } ]
+        },
+        "anim": { "stuck": [], "play": [], "delay": 2,
+                  "saved": [ { "id": 3000, "name": "Spawn" }, { "id": 20010, "name": "Thrust" }, { "id": 20011, "name": "" } ] }
+      }
+
+    - Each phase ("phase2", "phase3" ...) and each companion ("with") keeps its own list, because they are other characters.
+    - "saved" is only a library: it never changes how the character is summoned. "stuck", "play" and "delay" work as before.
+    - The name can be empty; fill it in by hand or from the Manage tab. Names are not case sensitive.
+    - A character that is not in npc.json yet (a typed cNNNN:param) gets a new entry. Custom NPC builds and locked-on characters have no
+      npc.json entry, so nothing is saved for them (the status line says so).
+    - Written to the npc.json in the Manage tab's box (else the first one found, else data\npc.json next to the exe, i.e. publish\data\npc.json).
+      The first time ERedits changes a file it keeps the original as npc.json.bak. Entries keep their keys and order; an entry written as
+      [param, think, chr] becomes the object form { "param": .., "think": .., "chr": .. } when it gets animations.
+
+  Manage tab > Selected character (pick a row in the table first)
+    Animation ID or name   a number (20010, a000_020010) or a name you saved; Play on selected understands both.
+    Name + Save anim       keeps that id (and the name) in the character's entry.
+    Save seen anims        keeps every animation the character played so far (names empty).
+    Saved anims            lists what npc.json holds for the character, and what was seen but is not saved yet.
+    Anim log               the animations seen, with their saved names in brackets.
+  Manage tab > Behaviour > "Record animations in npc.json while summons fight"   (off by default)
+    On: every new animation a summon plays during the fight is added to its entry within about 5 seconds (and when it is removed / ERedits closes).
+
+  Mesh Viewers > Hide models > "Hide my character only"
+    Hides your own character's model and nothing else (enemies, NPCs, summons and the map stay drawn). "Hide Models" next to it still hides
+    everything. It uses the table's "Model depth (Character Size)" values of your character (the same three floats the Builder's size uses):
+    they are set to a tiny size and re-written about 40 times a second, because the game resets them on some animations and a new character
+    appears after a teleport. Unticking (or closing ERedits) puts the old size back.
+  NOT TESTED in the live game by the author of this change (no compiler for Windows / no game available): build.bat, then summon a boss from
+  npc.json, fight it with Record animations on, open npc.json; and tick Hide my character only (it needs you loaded into the world).
+
+
+ERedits - ANIMATION LOCK, DROP-DOWN AND SORTING
+  Lock        "anim": { ..., "locked": true }  stops ERedits from adding or renaming animations in that anim object (Record animations, Save anim,
+              Save seen anims all say it is locked). A lock on the entry also covers its phases and companions unless one of them says
+              "locked": false. Manage tab > Lock / unlock saving flips it for the selected character; Saved anims shows [LOCKED].
+  Drop-down   Manage tab > Selected character > "Saved animations": open it to list the character's animations sorted by id (names shown;
+              animations only seen so far are marked). Picking one fills the Animation ID and Name boxes, then press Play on selected.
+  Sorting     "saved" is kept sorted by id every time ERedits writes it; the drop-down, Saved anims and "Seen but not saved" are sorted too.
+  NOT TESTED in the live game (the JSON logic was tested on its own; the window code was not compiled here): run build.bat first.

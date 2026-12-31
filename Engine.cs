@@ -14,6 +14,7 @@ internal sealed class EngineOptions
     public bool Phase = true;
     public bool Finish = true;                   // finish bosses that are held at 1 HP so their next phase can start
     public bool Ignore;
+    public bool RecordAnims;                     // write the animations a summon plays into npc.json (named, per character)
 }
 
 internal sealed class JobOpts
@@ -38,6 +39,9 @@ internal sealed class AnimState
     public int PlayAt;
     public bool Started;
     public float[] Ref;
+    public List<int> Seen = new List<int>();     // every animation id this character played, in order (no repeats)
+    public HashSet<int> SeenSet = new HashSet<int>();
+    public HashSet<int> Queued = new HashSet<int>();
 }
 
 internal sealed class SummonJob
@@ -67,6 +71,9 @@ internal sealed class SummonJob
     public Fighter Replace;
     public double? Ax, Ay, Az;
     public string Kind;
+    public string RootName;                      // npc.json entry this job came from (where its animations are kept)
+    public int PhaseNo = 1;                      // 1 = the entry itself, 2 = phase2 ...
+    public string WithName;                      // companion name inside that entry
 
     public SummonJob CopyJob()
     {
@@ -92,6 +99,7 @@ internal sealed class Fighter
     public double? Team;                         // a team id typed for this character wins over its side
     public StatProfile Stats;                    // custom stats (Stats tab)
     public int StatsFix;                         // ticks left in which the live stats are re-asserted
+    public double? Scale;                        // custom NPC size (model scale); re-asserted while the character lives
     public Fighter Owner;
     public bool Seen;
     public int DeadTicks;
@@ -121,12 +129,14 @@ internal sealed class SpawnCur
 internal sealed class Engine
 {
     // ---- constants (K.*)
-    public const int MAX_COPIES = 10;
+    public const int MAX_COPIES = 40;
     public const double DEFAULT_DIST = 8;
     public const int FOLLOW_RING = 4;
+    /// <summary>Metres between neighbours when copies are placed on a ring (a ring that would be more crowded is split into outer rings).</summary>
+    public const double RING_SPACING = 2.6;
     public const int LURE_TICKS = 40;
     public const int LURE_GAP = 3;
-    public const int SPAWN_WAIT_TICKS = 80;
+    public const int SPAWN_WAIT_TICKS = 120;
     public const int COMPANION_SPACING = 4;
     public const int DEATH_CONFIRM_TICKS = 5;
     public const int ONE_HP_TICKS = 20;                    // 2 s at 1 HP = held there by a phase script
@@ -144,6 +154,7 @@ internal sealed class Engine
     public readonly CustomNpc CN;
     public readonly LockOnHook Hook;
     public readonly StatApplier Stats;
+    public AnimStore Store;                      // the animation library inside npc.json (set by the window)
     public Func<StatProfile> StatsProvider;      // the Stats tab: stats for new summons (null = none)
     public readonly EngineOptions Opt = new EngineOptions();
 
@@ -166,6 +177,7 @@ internal sealed class Engine
     public Engine(World w, ParamTables prm, Catalog cat, CustomNpc cn, LockOnHook hook)
     {
         W = w; G = w.G; O = w.O; Prm = prm; Cat = cat; CN = cn; Hook = hook;
+        CN.BuildInUse = BuildInUse;
         Stats = new StatApplier(this);
     }
 
@@ -182,6 +194,7 @@ internal sealed class Engine
             // and nothing is written until the character is back.
             if (W.PlayerChr == 0 && W.RecentlyInWorld) return;
             if (TickCount % 10 == 0) CN.ReassertNames();
+            if (Store != null) Store.Tick(TickCount);
             if (Spawning) Step();
             if (Summons.Count > 0) { Monitor(); ApplyTeams(); }
             if (TickCount < LureUntil && TickCount % 5 == 0) LureStep();
@@ -305,6 +318,22 @@ internal sealed class Engine
     /// <summary>Gives the character max HP = (its max HP without any multiplier) x f.HpMult. It works from what the character has now
     /// and from the multiplier that is already in it (HpApplied), so repeating it never compounds, and fractions (0.5) halve it.
     /// The character's other max-HP fields are scaled by the same factor, not overwritten: the game derives its max HP from them.</summary>
+    /// <summary>The table's "Model depth (Character Size)": three floats (x, height, z) at [character + 58] + 2D4 / 2D8 / 2DC.
+    /// The game resets them on some animations, so this is repeated while the character lives.</summary>
+    void ApplyScale(Fighter f)
+    {
+        if (!f.Scale.HasValue) return;
+        long m = G.ReadPtr(f.Chr + 0x58);
+        if (m == 0) return;
+        float s = (float)f.Scale.Value;
+        for (int i = 0; i < 3; i++)
+        {
+            long a = m + 0x2D4 + 4 * i;
+            float? v = G.ReadF32(a);
+            if (!v.HasValue || Math.Abs(v.Value - s) > 0.0001f) G.WriteF32(a, s);
+        }
+    }
+
     public bool ApplyHpScale(Fighter f, bool keepRatio)
     {
         long d = W.ChrData(f.Chr); if (d == 0) return false;
@@ -492,6 +521,7 @@ internal sealed class Engine
         if (Current != null && Current.Job != null && Current.Job.Replace == f) Current = null;
         foreach (Fighter o in Summons) if (o.Owner == f) o.Owner = null;
         Summons.Remove(f);
+        if (Store != null) Store.Flush();
     }
 
     /// <summary>Dead / unloaded entries (not the ones being respawned).</summary>
@@ -525,12 +555,12 @@ internal sealed class Engine
         j.Id = Npcs.ChrStr(chrNum); j.ChrNum = chrNum; j.Param = t.Param; j.Think = think; j.Custom = t.Custom;
         j.Init = t.Init; j.Entity = t.Entity; j.Talk = t.Talk;
         j.Name = t.Name ?? Npcs.ChrStr(chrNum);
-        j.Mode = mode; j.HpMult = hpm; j.Mult = mult; j.God = o.God; j.Anim = t.Anim; j.Phase2 = t.Phase2; j.Team = o.Team;
+        j.RootName = t.Name; j.Mode = mode; j.HpMult = hpm; j.Mult = mult; j.God = o.God; j.Anim = t.Anim; j.Phase2 = t.Phase2; j.Team = o.Team;
         j.With = t.With; j.Dist = o.Dist; j.Ang = o.Ang; j.Stats = o.Stats;
         return j;
     }
 
-    SummonJob CompanionJob(NpcEntry w, string mode, string ownerName, JobOpts o, double ang)
+    SummonJob CompanionJob(NpcEntry w, string mode, string ownerName, JobOpts o, double ang, string ownerRoot = null, int ownerPhase = 1)
     {
         if (w == null || w.Param == 0) return null;
         int chrNum = w.ChrNum ?? (Npcs.IsNine(w.Param) ? 0 : w.Param / 10000);
@@ -544,6 +574,7 @@ internal sealed class Engine
         oo.HpMult = (w.Mult != null) ? w.Mult.Hp : null;
         SummonJob j = JobFrom(t, mode, oo);
         j.Companion = true;
+        j.RootName = ownerRoot ?? ownerName; j.PhaseNo = ownerPhase; j.WithName = t.Name;
         return j;
     }
 
@@ -558,6 +589,29 @@ internal sealed class Engine
     }
 
     /// <summary>Queue `count` copies of template t in the given mode, on a ring around the player.</summary>
+    /// <summary>Where copy number i0 (0-based) of count goes: rings of about RING_SPACING metres between neighbours, the first ring at dist,
+    /// further rings 2.6 m farther out. Up to a dozen copies at 8 m this is the same single ring as before.</summary>
+    public static void RingSlot(int i0, int count, double dist, out double ang, out double radius)
+    {
+        count = Math.Max(1, count);
+        i0 = Math.Max(0, Math.Min(count - 1, i0));
+        int start = 0, ringNo = 0;
+        while (true)
+        {
+            double r = dist + ringNo * RING_SPACING;
+            int cap = Math.Max(1, (int)Math.Floor(2 * Math.PI * r / RING_SPACING));
+            int inRing = Math.Min(cap, count - start);
+            if (i0 < start + inRing)
+            {
+                ang = (i0 - start) * 2 * Math.PI / inRing + ringNo * 0.5;
+                radius = r;
+                return;
+            }
+            start += inRing;
+            ringNo++;
+        }
+    }
+
     public void QueueSummon(NpcEntry t, string mode, int count, JobOpts o)
     {
         count = Math.Max(1, Math.Min(MAX_COPIES, count));
@@ -567,9 +621,11 @@ internal sealed class Engine
         double baseAng = ring * 0.9;
         for (int i = 1; i <= count; i++)
         {
-            double ang = baseAng + (i - 1) * 2 * Math.PI / count;
+            double ringAng, ringRadius;
+            RingSlot(i - 1, count, o.Dist, out ringAng, out ringRadius);
+            double ang = baseAng + ringAng;
             JobOpts oo = new JobOpts();
-            oo.Dist = o.Dist; oo.Ang = ang; oo.God = o.God; oo.HpMult = o.HpMult; oo.Team = o.Team; oo.Stats = o.Stats;
+            oo.Dist = ringRadius; oo.Ang = ang; oo.God = o.God; oo.HpMult = o.HpMult; oo.Team = o.Team; oo.Stats = o.Stats;
             SummonJob bossJob = JobFrom(t, mode, oo);
             Jobs.Add(bossJob);
             if (t.With != null)
@@ -578,7 +634,7 @@ internal sealed class Engine
                 foreach (NpcEntry w in t.With)
                 {
                     ci++;
-                    SummonJob cj = CompanionJob(w, mode, t.Name, oo, ang + 0.3 * ci);
+                    SummonJob cj = CompanionJob(w, mode, t.Name, oo, ang + 0.3 * ci, t.Name, 1);
                     if (cj != null) { cj.OwnerJob = bossJob; Jobs.Add(cj); }
                 }
             }
@@ -625,6 +681,21 @@ internal sealed class Engine
         }
         return W.WriteSpawn(j.Id, j.Param, j.Think != 0 ? j.Think : j.Param, j.Init, j.Entity, j.Talk,
                             j.Dist, j.Ang, j.Ax.HasValue, j.Ax ?? 0, j.Ay ?? 0, j.Az ?? 0, out ex, out ey, out ez);
+    }
+
+    /// <summary>True while a character of this custom build is alive, being respawned, or waiting in the queue.</summary>
+    bool BuildInUse(string name)
+    {
+        foreach (SummonJob q in Jobs)
+            if (q.Custom != null && q.Custom.Name == name) return true;
+        if (Current != null && Current.Job != null && Current.Job.Custom != null && Current.Job.Custom.Name == name) return true;
+        foreach (Fighter f in Summons)
+        {
+            SummonJob q = f.Cur ?? f.Job;
+            if (q == null || q.Custom == null || q.Custom.Name != name) continue;
+            if (f.Pending || Alive(f)) return true;
+        }
+        return false;
     }
 
     bool IsClaimed(long c)
@@ -688,9 +759,11 @@ internal sealed class Engine
         if (!curN.HasValue) return;
         int cur = curN.Value;
         int tick = TickCount;
+        if (Opt.RecordAnims && !a.Queued.Contains(cur)) NoteAnim(f, a, cur);
         if (!a.Last.HasValue || cur != a.Last.Value)
         {
             a.Last = cur; a.Since = tick;
+            NoteAnim(f, a, cur);
             if (a.Log.Count < ANIM_LOG_MAX && tick - a.Born <= ANIM_LOG_TICKS)
                 a.Log.Add(new AnimEntry { Id = cur, T = tick - a.Born, Forced = a.Playing.HasValue && a.Playing.Value == cur });
         }
@@ -735,6 +808,106 @@ internal sealed class Engine
         }
     }
 
+    // ---------------------------------------------------------------- animation library (npc.json "anim" > "saved")
+    /// <summary>Which npc.json object a summon's animations belong to (null: not from npc.json - a custom build or a locked-on character).</summary>
+    public AnimTarget TargetOf(Fighter f)
+    {
+        SummonJob j = f != null ? (f.Cur ?? f.Job) : null;
+        if (j == null || j.Custom != null || string.IsNullOrEmpty(j.RootName)) return null;
+        AnimTarget t = new AnimTarget();
+        t.Root = j.RootName; t.Phase = j.PhaseNo; t.With = j.WithName;
+        t.Param = j.Param; t.Think = j.Think; t.Chr = j.ChrNum;
+        return t;
+    }
+
+    void NoteAnim(Fighter f, AnimState a, int id)
+    {
+        if (a.SeenSet.Add(id)) a.Seen.Add(id);
+        if (!Opt.RecordAnims || Store == null || a.Queued.Contains(id)) return;
+        AnimTarget t = TargetOf(f);
+        if (t == null) return;
+        a.Queued.Add(id);
+        Store.Queue(t, id);
+    }
+
+    /// <summary>"Save seen anims": every animation this character played so far goes into npc.json.</summary>
+    public string SaveSeen(Fighter f)
+    {
+        AnimTarget t = TargetOf(f);
+        if (t == null) return SummonLabel(f) + " does not come from npc.json (custom build or locked-on), so it has no entry to keep animations in.";
+        if (Store == null) return "The animation store is not ready.";
+        if (f.An == null || f.An.Seen.Count == 0) return "No animation seen on " + SummonLabel(f) + " yet.";
+        List<KeyValuePair<int, string>> items = new List<KeyValuePair<int, string>>();
+        foreach (int id in f.An.Seen) { items.Add(new KeyValuePair<int, string>(id, null)); f.An.Queued.Add(id); }
+        string msg;
+        Store.Add(t, items, out msg);
+        return msg;
+    }
+
+    /// <summary>"Save anim": one animation id with an optional name.</summary>
+    public string SaveOne(Fighter f, int id, string name)
+    {
+        AnimTarget t = TargetOf(f);
+        if (t == null) return SummonLabel(f) + " does not come from npc.json (custom build or locked-on), so it has no entry to keep animations in.";
+        if (Store == null) return "The animation store is not ready.";
+        string msg;
+        Store.Add(t, new List<KeyValuePair<int, string>> { new KeyValuePair<int, string>(id, name) }, out msg);
+        return msg;
+    }
+
+    /// <summary>"Play on selected" accepts a saved name too.</summary>
+    public int? IdFromName(Fighter f, string text)
+    {
+        AnimTarget t = TargetOf(f);
+        return (t != null && Store != null) ? Store.IdByName(t, text) : null;
+    }
+
+    /// <summary>"Lock / unlock saving": flips "locked" in the character's anim object in npc.json.</summary>
+    public string ToggleLock(Fighter f)
+    {
+        AnimTarget t = TargetOf(f);
+        if (t == null) return SummonLabel(f) + " does not come from npc.json (custom build or locked-on), so it has no entry to lock.";
+        if (Store == null) return "The animation store is not ready.";
+        string msg;
+        Store.SetLocked(t, !Store.IsLocked(t), out msg);
+        return msg;
+    }
+
+    /// <summary>The drop-down list of the Manage tab: saved animations plus the ones only seen so far, sorted by id.
+    /// Name: "" = saved without a name, null = seen but not saved.</summary>
+    public List<KeyValuePair<int, string>> AnimChoices(Fighter f)
+    {
+        SortedDictionary<int, string> m = new SortedDictionary<int, string>();
+        AnimTarget t = TargetOf(f);
+        if (t != null && Store != null) foreach (SavedAnim a in Store.Read(t)) m[a.Id] = a.Name;
+        if (f != null && f.An != null) foreach (int id in f.An.Seen) if (!m.ContainsKey(id)) m[id] = null;
+        return new List<KeyValuePair<int, string>>(m);
+    }
+
+    public string SavedReport(Fighter f)
+    {
+        AnimTarget t = TargetOf(f);
+        if (t == null) return SummonLabel(f) + " does not come from npc.json, so it has no saved animations.";
+        List<SavedAnim> l = Store != null ? Store.Read(t) : new List<SavedAnim>();
+        List<string> o = new List<string>();
+        o.Add(t.Label + "   (" + (Store != null ? Store.FilePath() : "npc.json") + ")" + (Store != null && Store.IsLocked(t) ? "   [LOCKED]" : ""));
+        o.Add("");
+        if (l.Count == 0) o.Add("Nothing saved yet. Turn on \"Record animations\" (Manage > Behaviour) or press \"Save seen anims\".");
+        foreach (SavedAnim a in l) o.Add(string.Format("  {0,-9} {1}", a.Id, a.Name != "" ? a.Name : "(no name yet)"));
+        if (f.An != null)
+        {
+            List<string> notYet = new List<string>();
+            HashSet<int> have = new HashSet<int>();
+            foreach (SavedAnim a in l) have.Add(a.Id);
+            List<int> seenSorted = new List<int>(f.An.Seen); seenSorted.Sort();
+            foreach (int id in seenSorted) if (!have.Contains(id)) notYet.Add(id.ToString());
+            if (notYet.Count > 0) { o.Add(""); o.Add("Seen but not saved: " + string.Join(", ", notYet)); }
+        }
+        o.Add("");
+        o.Add("Name one: type the id in \"Animation ID\", the name in \"Name\", press \"Save anim\". Play it later by id or by name.");
+        return string.Join("\n", o);
+    }
+
     public string AnimReport()
     {
         List<string> o = new List<string>();
@@ -747,8 +920,10 @@ internal sealed class Engine
             if (a != null && a.Log.Count > 0)
             {
                 List<string> seq = new List<string>();
+                AnimTarget rt = TargetOf(f);
+                Dictionary<int, string> nm = (rt != null && Store != null) ? Store.Names(rt) : new Dictionary<int, string>();
                 foreach (AnimEntry e in a.Log)
-                    seq.Add(e.Id + "@" + (e.T / 10.0).ToString("F1", CultureInfo.InvariantCulture) + "s" + (e.Forced ? "*" : ""));
+                    seq.Add(e.Id + (nm.ContainsKey(e.Id) ? "(" + nm[e.Id] + ")" : "") + "@" + (e.T / 10.0).ToString("F1", CultureInfo.InvariantCulture) + "s" + (e.Forced ? "*" : ""));
                 o.Add("     animations seen (id@seconds after it appeared, * = forced by this script):");
                 o.Add("     " + string.Join("  ", seq));
                 o.Add(string.Format("     the first one, {0}, is normally the spawn animation  ->  \"stuck\": [{0}]", a.Log[0].Id));
@@ -824,6 +999,8 @@ internal sealed class Engine
         ApplyHpScale(f, false);
         StatScale(f, false); f.StatFix = HPFIX_TICKS;
         f.Stats = j.Stats; f.StatsFix = HPFIX_TICKS;
+        f.Scale = (j.Custom != null && j.Custom.Scale.HasValue && Math.Abs(j.Custom.Scale.Value - 1.0) > 0.0005) ? j.Custom.Scale : null;
+        if (f.Scale.HasValue) ApplyScale(f);
         if (f.Stats != null && f.Stats.Any) Stats.ApplyLive(f, true);
         if (f.God) SetGod(cur, true);
         return f;
@@ -853,6 +1030,7 @@ internal sealed class Engine
                 if (j.Replace != null) j.Replace.Pending = false;
                 return;
             }
+            W.Snapshot();
             if (!W.Trigger())
             {
                 Jobs = new List<SummonJob>(); Spawning = false;
@@ -867,7 +1045,7 @@ internal sealed class Engine
         }
 
         W.Poll();
-        long cur = W.FindSpawned(Current.Ex, Current.Ey, Current.Ez, IsClaimed);
+        long cur = W.FindSpawned(Current.Ex, Current.Ey, Current.Ez, IsClaimed, Current.Ticks <= SPAWN_WAIT_TICKS / 2);
         if (cur != 0)
         {
             SummonJob j = Current.Job;
@@ -920,7 +1098,7 @@ internal sealed class Engine
                 ci++;
                 JobOpts oo = new JobOpts();
                 oo.Dist = DEFAULT_DIST; oo.God = f.God;
-                SummonJob cj = CompanionJob(w, f.Mode, job.Name, oo, 0);
+                SummonJob cj = CompanionJob(w, f.Mode, job.Name, oo, 0, job.RootName, job.PhaseNo);
                 if (cj == null) continue;
                 Fighter row = null;
                 foreach (Fighter o in Summons)
@@ -958,6 +1136,7 @@ internal sealed class Engine
         j.Mode = f.Mode; j.God = f.God; j.Mult = mult; j.Stats = f.Stats;
         j.HpMult = (p2.Mult != null && p2.Mult.Hp.HasValue) ? p2.Mult.Hp : f.HpMult;
         j.Anim = p2.Anim; j.With = p2.With;
+        j.RootName = oj.RootName; j.PhaseNo = f.Phase + 1;
         return j;
     }
 
@@ -989,8 +1168,9 @@ internal sealed class Engine
     {
         float px, py, pz;
         if (!W.PlayerPos(out px, out py, out pz)) return null;
-        double ang = ((double)index / Math.Max(1, count)) * 2 * Math.PI;
-        return new double[] { px + FOLLOW_RING * Math.Cos(ang), py + 0.3, pz + FOLLOW_RING * Math.Sin(ang) };
+        double ang, radius;
+        RingSlot(index - 1, count, FOLLOW_RING, out ang, out radius);
+        return new double[] { px + radius * Math.Cos(ang), py + 0.3, pz + radius * Math.Sin(ang) };
     }
 
     public int BringToPlayer(List<Fighter> list)
@@ -1083,6 +1263,7 @@ internal sealed class Engine
                 if (f.HpTarget.HasValue && f.HpFix > 0) { f.HpFix--; EnforceHp(f); }
                 if (f.StatFix > 0) { f.StatFix--; StatScale(f, true); }
                 if (f.StatsFix > 0 && f.Stats != null) { f.StatsFix--; Stats.ApplyLive(f, f.StatsFix >= HPFIX_TICKS - 2); }
+                if (f.Scale.HasValue && tick % 5 == 0) ApplyScale(f);
                 if (f.God && tick % 5 == 0) SetGod(f.Chr, true);
                 if (f.Mode == "indep" && Opt.Ignore && TargetsPlayer(f.Chr, myHandle)) ClearTarget(f.Chr);
                 if (f.Mode == "ally")

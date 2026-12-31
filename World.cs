@@ -320,9 +320,16 @@ internal sealed class World
         if (!G.WriteU8(sp + 0x44, 1)) return false;
         int edx = dbgCount;
         spawnedIdx = edx;
+        // The table writes the humanoid flag into byte +0B of the slot it expects the new character in. Its address maths adds the
+        // old index to the new one, so from the third spawn on it lands on some other entry - possibly the entry of a character that
+        // is alive. Here the flag is only written into the right slot, and only while that slot is still empty.
         byte? al = G.ReadU8(sp + 0x178);
-        if (spawnedSlot != 0 && al != null)
-            G.WriteU8(spawnedSlot + (long)edx * 0x10 + 0xB, al.Value);   // as in the table; harmless if it lands nowhere useful
+        long arr = CharArray;
+        if (arr != 0 && al != null && edx < ARRAY_MAX)
+        {
+            long slot = arr + (long)edx * 0x10;
+            if (G.ReadPtr(slot) == 0) G.WriteU8(slot + 0xB, al.Value);
+        }
         dbgCount++;
         return true;
     }
@@ -366,32 +373,107 @@ internal sealed class World
     }
 
     // ---------------------------------------------------------------- findSpawned()
-    bool NearExpected(long chr, double ex, double ey, double ez)
+    bool NearExpected(long chr, double ex, double ey, double ez, double maxDistSq)
     {
         float x, y, z;
         if (!GetPos(chr, out x, out y, out z)) return false;
         double dx = x - ex, dz = z - ez;
-        return (dx * dx + dz * dz) < 64.0 && Math.Abs(y - ey) < 30.0;
+        return (dx * dx + dz * dz) < maxDistSq && Math.Abs(y - ey) < 30.0;
     }
 
-    public long FindSpawned(double ex, double ey, double ez, Func<long, bool> isClaimed)
+    // ---------------------------------------------------------------- the character array, read in full
+    /// <summary>How many 0x10-byte entries of the character array are looked at (the old code stopped at 64, so a crowded world hid new characters).</summary>
+    public const int ARRAY_MAX = 4096;
+
+    /// <summary>Reads n entries from index first. When a read fails (the memory ends somewhere inside the block) the block is split in
+    /// halves, so the readable entries in front of the end are still returned. False = the memory ended.</summary>
+    bool ReadEntries(long arr, int first, int n, List<long> into)
+    {
+        byte[] b = G.Read(arr + (long)first * 0x10, n * 0x10);
+        if (b != null)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                long p = BitConverter.ToInt64(b, i * 0x10);
+                if (p > 0x10000 && p < 0x7FFFFFFFFFFF) into.Add(p);
+            }
+            return true;
+        }
+        if (n <= 1) return false;
+        int half = n / 2;
+        if (!ReadEntries(arr, first, half, into)) return false;
+        return ReadEntries(arr, first + half, n - half, into);
+    }
+
+    /// <summary>Every non-empty pointer of the character array, read in blocks of 256 entries until the memory ends.</summary>
+    List<long> ArrayEntries()
+    {
+        List<long> list = new List<long>();
+        long arr = CharArray;
+        if (arr == 0) return list;
+        const int block = 256;
+        for (int first = 0; first < ARRAY_MAX; first += block)
+            if (!ReadEntries(arr, first, block, list)) break;
+        return list;
+    }
+
+    // what the array held just before the last spawn request: pointer -> handle (0 when the handle could not be read)
+    readonly Dictionary<long, int> before = new Dictionary<long, int>();
+    bool haveBefore;
+
+    /// <summary>Remembers every character that exists right now. Called just before a spawn is requested: whatever shows up afterwards
+    /// that is not in this list is the new character (not a neighbour that happened to be standing at the expected spot).</summary>
+    public void Snapshot()
+    {
+        before.Clear();
+        haveBefore = false;
+        long arr = CharArray;
+        if (arr == 0) return;
+        foreach (long p in ArrayEntries())
+        {
+            int? h = Handle(p);
+            before[p] = h ?? 0;
+        }
+        haveBefore = true;
+    }
+
+    bool IsNew(long p)
+    {
+        if (!haveBefore) return false;
+        int old;
+        if (!before.TryGetValue(p, out old)) return true;
+        if (old == 0) return false;                          // its handle could not be read before: cannot tell, so it is not called new
+        int? h = Handle(p);
+        return h.HasValue && h.Value != old;                // same address, different handle: the old one was removed and this is a new one
+    }
+
+    /// <summary>The character the last spawn request created, or 0.
+    /// Strict (loose = false): only a character that was not there before the request AND stands near the expected spot.
+    /// Loose: also the old rule (any unclaimed character near the spot, array start / spawned slot) - used for the second half of the wait,
+    /// in case the array of this game build does not list new characters the way it is expected to.</summary>
+    public long FindSpawned(double ex, double ey, double ez, Func<long, bool> isClaimed, bool loose)
     {
         long me = PlayerChr;
+        List<long> entries = ArrayEntries();
+        foreach (long c in entries)
+        {
+            if (!IsNew(c)) continue;
+            if (c == me || isClaimed(c) || !LooksLikeChr(c)) continue;
+            int h, m;
+            if (!Hp(c, out h, out m) || h <= 0) continue;
+            if (NearExpected(c, ex, ey, ez, 625.0)) return c;     // 25 m: being new is the strong evidence, the game may move the spot
+        }
+        if (!loose && haveBefore) return 0;
+
         List<long> cands = new List<long>();
         if (spawnedChr != 0) cands.Add(spawnedChr);
-        long arr = CharArray;
-        if (arr != 0)
-            for (int i = 0; i < 64; i++)
-            {
-                long p = G.ReadPtr(arr + i * 0x10L);
-                if (p != 0) cands.Add(p);
-            }
+        for (int i = 0; i < entries.Count && i < 64; i++) cands.Add(entries[i]);
         foreach (long c in cands)
         {
             if (c == me || isClaimed(c) || !LooksLikeChr(c)) continue;
             int h, m;
             if (!Hp(c, out h, out m) || h <= 0) continue;
-            if (NearExpected(c, ex, ey, ez)) return c;
+            if (NearExpected(c, ex, ey, ez, 64.0)) return c;
         }
         return 0;
     }

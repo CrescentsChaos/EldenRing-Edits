@@ -111,9 +111,13 @@ internal sealed class MainForm : Form
     static readonly double[] COL_FRAC = new double[] { 0.05, 0.27, 0.12, 0.15, 0.11, 0.07, 0.16, 0.07 };
 
     // inputs (names are used by the logic below)
-    TextBox search, custom, count, dist, hpBox, team, followDist, batch, selHp, selTeam, animId, autoRevSec, allyTeam, enemyTeam, indepTeam, path, cnSearch;
+    TextBox search, custom, count, dist, hpBox, team, followDist, batch, selHp, selTeam, animId, animName, autoRevSec, allyTeam, enemyTeam, indepTeam, path, cnSearch;
     UiCombo combo, variant, cnCombo;
-    UiCheck god, follow, autoRev, phase, ignore, finish;
+    UiCheck god, follow, autoRev, phase, ignore, finish, recAnim;
+    readonly AnimStore animStore = new AnimStore();
+    UiCombo animPick;
+    bool fillingPick;
+    readonly List<KeyValuePair<int, string>> pickItems = new List<KeyValuePair<int, string>>();
     NoteLabel loadLbl;
 
     int selIdx = -1;
@@ -411,11 +415,20 @@ internal sealed class MainForm : Form
         selTeam = kit.Field(r, "Team ID", "", 90, "auto", "Blank = back to the team of its side.");
         Act(r, "Set team", BtnKind.Secondary, null, null, delegate { SelSetTeam(); });
         r = kit.Row(cs);
-        animId = kit.Field(r, "Animation ID", "", 120, null);
+        animPick = kit.Combo(r, "Saved animations", 270, "Open the list to pick one of this character's animations (sorted by id): it fills the id and name boxes. Animations that were only seen are marked.");
+        animPick.DropDown += delegate { FillAnimPick(); };
+        animPick.SelectedIndexChanged += delegate { PickAnim(); };
+        animId = kit.Field(r, "Animation ID or name", "", 150, null, "An animation id (20010, a000_020010) or the name you saved for it.");
         Act(r, "Play on selected", BtnKind.Secondary, null, null, delegate { SelPlay(); });
         Act(r, "Release anim", BtnKind.Secondary, null, null, delegate { SelRelease(); });
         Act(r, "Anim log", BtnKind.Ghost, null, "Shows every animation id the summons played (to find the ids of a stuck spawn).",
             delegate { ShowText(this, "ERedits - animations seen", eng != null ? eng.AnimReport() : "No summons yet."); });
+        r = kit.Row(cs);
+        animName = kit.Field(r, "Name", "", 170, "e.g. Spawn, Thrust", "A name for the animation id above. It is kept in npc.json, so you can play it by name later.");
+        Act(r, "Save anim", BtnKind.Secondary, null, "Keeps the id (and name) in this character's entry in npc.json.", delegate { SelSaveAnim(); });
+        Act(r, "Save seen anims", BtnKind.Secondary, null, "Keeps every animation this character played so far in its entry in npc.json (unnamed; name them afterwards).", delegate { SelSaveSeen(); });
+        Act(r, "Saved anims", BtnKind.Ghost, null, "Lists what npc.json holds for the selected character.", delegate { SelShowSaved(); });
+        Act(r, "Lock / unlock saving", BtnKind.Ghost, null, "Sets \"locked\" in this character's anim object in npc.json. While it is locked nothing is added or renamed there (also by Record animations).", delegate { SelToggleLock(); });
 
         Card ce = kit.AddCard(grid, "Everyone and the list", "Actions for all summoned characters.", Ic.Batch, 1);
         r = kit.Row(ce);
@@ -444,6 +457,10 @@ internal sealed class MainForm : Form
         r = kit.Row(cbh);
         finish = kit.Check(r, "Finish bosses held at 1 HP (their phase script never runs here)", true,
             "Many bosses are kept at 1 HP, unkillable, until a phase script in their arena runs. Summoned elsewhere that never happens, so after 2 seconds at 1 HP the boss is finished and its next phase (npc.json) starts.");
+
+        r = kit.Row(cbh);
+        recAnim = kit.Check(r, "Record animations in npc.json while summons fight", false,
+            "Every animation a summon plays is added to its entry in npc.json (\"anim\" > \"saved\", with an empty name you can fill in). Phases and companions keep their own lists. Off = nothing is written unless you press Save seen anims.");
 
         Card ct = kit.AddCard(grid, "Teams", "Team numbers the sides are put on.", Ic.Info, 1);
         r = kit.Row(ct);
@@ -985,6 +1002,15 @@ internal sealed class MainForm : Form
     }
 
     // ------------------------------------------------------------------ npc.json file
+    /// <summary>The npc.json that animations are written to: the one in the box, else the first one found, else data\npc.json next to the exe.</summary>
+    string AnimFilePath()
+    {
+        string typed = path != null ? path.Text.Trim() : "";
+        if (typed != "") return typed;
+        foreach (string p in CandidatePaths()) if (File.Exists(p)) return p;
+        return Path.Combine(Settings.AppDir(), "data", "npc.json");
+    }
+
     List<string> CandidatePaths()
     {
         List<string> list = new List<string>();
@@ -1067,8 +1093,9 @@ internal sealed class MainForm : Form
         o.Team = ParseNum(team.Text);
         int cnt = CountValue();
         eng.QueueSummon(t, mode, cnt, o);
-        SetStatus(string.Format("Summoning {0} x {1} as {2}{3}...", Math.Max(1, Math.Min(Engine.MAX_COPIES, cnt)), t.Name,
-            Catalog.ModeName(mode), o.Team.HasValue ? " on team " + eng.ClampTeam(o.Team.Value) : ""), null);
+        SetStatus(string.Format("Summoning {0} x {1} as {2}{3}...{4}", Math.Max(1, Math.Min(Engine.MAX_COPIES, cnt)), t.Name,
+            Catalog.ModeName(mode), o.Team.HasValue ? " on team " + eng.ClampTeam(o.Team.Value) : "",
+            cnt > Engine.MAX_COPIES ? "  (one request is capped at " + Engine.MAX_COPIES + " copies; press Summon again for more)" : ""), null);
     }
 
     void DoBatch()
@@ -1263,11 +1290,72 @@ internal sealed class MainForm : Form
     void SelPlay()
     {
         Fighter f = Selected(); if (f == null) return;
-        int? id = Npcs.AnimId(animId.Text.Trim());
-        if (!id.HasValue) { SetStatus("Type an animation id first.", "bad"); return; }
+        string typedAnim = animId.Text.Trim();
+        int? id = typedAnim == "" ? null : (eng.IdFromName(f, typedAnim) ?? Npcs.AnimId(typedAnim));
+        if (!id.HasValue) { SetStatus(typedAnim == "" ? "Type an animation id or a saved name first." : "\"" + typedAnim + "\" is not an animation id or a saved name of this character.", "bad"); return; }
         if (!eng.Alive(f)) { SetStatus("Not alive.", "bad"); return; }
         if (eng.PlayOn(f, id.Value)) SetStatus(string.Format("Playing animation {0} on {1}.", id.Value, eng.SummonLabel(f)), "good");
         else SetStatus("Could not reach that character's animation module.", "bad");
+    }
+
+    void FillAnimPick()
+    {
+        if (fillingPick) return;
+        fillingPick = true;
+        try
+        {
+            int i = GetSel();
+            Fighter f = (eng != null && i >= 0 && i < eng.Summons.Count) ? eng.Summons[i] : null;
+            pickItems.Clear();
+            animPick.BeginUpdate();
+            animPick.Items.Clear();
+            if (f != null) pickItems.AddRange(eng.AnimChoices(f));
+            foreach (KeyValuePair<int, string> kv in pickItems)
+                animPick.Items.Add(kv.Key + "   " + (kv.Value == null ? "(seen, not saved)" : (kv.Value == "" ? "(no name)" : kv.Value)));
+            if (pickItems.Count == 0) animPick.Items.Add(f == null ? "(pick a character in the list first)" : "(no animations saved or seen yet)");
+            animPick.EndUpdate();
+        }
+        finally { fillingPick = false; }
+    }
+
+    void PickAnim()
+    {
+        if (fillingPick) return;
+        int k = animPick.SelectedIndex;
+        if (k < 0 || k >= pickItems.Count) return;
+        animId.Text = pickItems[k].Key.ToString();
+        animName.Text = pickItems[k].Value ?? "";
+    }
+
+    void SelToggleLock()
+    {
+        Fighter f = Selected(); if (f == null) return;
+        string msg = eng.ToggleLock(f);
+        SetStatus(msg, msg.IndexOf("LOCKED", StringComparison.Ordinal) >= 0 || msg.IndexOf("unlocked", StringComparison.Ordinal) >= 0 ? "good" : "bad");
+    }
+
+    void SelSaveAnim()
+    {
+        Fighter f = Selected(); if (f == null) return;
+        string typedAnim = animId.Text.Trim();
+        int? id = typedAnim == "" ? null : (eng.IdFromName(f, typedAnim) ?? Npcs.AnimId(typedAnim));
+        if (!id.HasValue) { SetStatus("Type the animation id first (and the name if you want one).", "bad"); return; }
+        string nm = animName.Text.Trim();
+        string msg = eng.SaveOne(f, id.Value, nm);
+        SetStatus(msg, msg.IndexOf("saved to", StringComparison.Ordinal) >= 0 || msg.StartsWith("Nothing new", StringComparison.Ordinal) ? "good" : "bad");
+    }
+
+    void SelSaveSeen()
+    {
+        Fighter f = Selected(); if (f == null) return;
+        string msg = eng.SaveSeen(f);
+        SetStatus(msg, msg.IndexOf("saved to", StringComparison.Ordinal) >= 0 || msg.StartsWith("Nothing new", StringComparison.Ordinal) ? "good" : "bad");
+    }
+
+    void SelShowSaved()
+    {
+        Fighter f = Selected(); if (f == null) return;
+        ShowText(this, "ERedits - saved animations", eng.SavedReport(f));
     }
 
     void SelRelease()
@@ -1378,6 +1466,7 @@ internal sealed class MainForm : Form
         o.Phase = phase.Checked;
         o.Finish = finish.Checked;
         o.Ignore = ignore.Checked;
+        o.RecordAnims = recAnim.Checked;
     }
 
     void OnTimer()
@@ -1479,6 +1568,9 @@ internal sealed class MainForm : Form
         hookTried = false;
         World w = new World(g, s, offs);
         eng = new Engine(w, prm, cat, cn, hook);
+        animStore.PathProvider = AnimFilePath;
+        animStore.Say = delegate (string m, string k) { SetStatus(m, k); };
+        eng.Store = animStore;
         eng.StatusCb = delegate (string m, string k) { SetStatus(m, k); };
         eng.ListCb = delegate { UpdateList(); };
         eng.StatsProvider = delegate { return statsUi.ForNew(); };
@@ -1559,6 +1651,7 @@ internal sealed class MainForm : Form
     void OnClosing(object sender, FormClosingEventArgs e)
     {
         timer.Stop();
+        try { if (eng != null && eng.Store != null) eng.Store.Flush(); } catch (Exception) { }
         try { foreach (ToolPage tp in tools) tp.OnClose(); } catch (Exception) { }
         try { if (gt != null) gt.Dispose(); } catch (Exception) { }
         try { if (builder != null && !builder.IsDisposed) builder.Close(); } catch (Exception) { }

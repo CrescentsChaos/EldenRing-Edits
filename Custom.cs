@@ -69,6 +69,7 @@ internal sealed class Build
     public string Name = "My NPC";
     public string Ai = CustomNpc.DEFAULT_AI;
     public int? Npc, Think, Level, Team;
+    public double? Scale;                           // size multiplier (model + hitbox); null = normal size
     public double Hp = 1;
     public Dictionary<string, int> Stats = new Dictionary<string, int>();
     public Dictionary<int, int> S = new Dictionary<int, int>();       // slot -> id
@@ -80,7 +81,7 @@ internal sealed class Build
     public Build Copy()
     {
         Build n = new Build();
-        n.Name = Name; n.Ai = Ai; n.Npc = Npc; n.Think = Think; n.Level = Level; n.Hp = Hp; n.Team = Team;
+        n.Name = Name; n.Ai = Ai; n.Npc = Npc; n.Think = Think; n.Level = Level; n.Hp = Hp; n.Team = Team; n.Scale = Scale;
         foreach (KeyValuePair<string, int> kv in Stats) n.Stats[kv.Key] = kv.Value;
         foreach (KeyValuePair<int, int> kv in S) n.S[kv.Key] = kv.Value;
         foreach (KeyValuePair<int, int> kv in C) n.C[kv.Key] = kv.Value;
@@ -210,6 +211,30 @@ internal sealed partial class CustomNpc
     public List<string> ShownNames = new List<string>();
 
     readonly Dictionary<string, int> slotOf = new Dictionary<string, int>();
+
+    /// <summary>Set by the engine: is a character of this build alive or waiting in the queue? A spare row stays with its build as long
+    /// as that is true; once it is not, the row is handed to the next build that needs one (so the number of different builds a session
+    /// can use is no longer limited by the number of spare rows - only the number alive AT THE SAME TIME is).</summary>
+    public Func<string, bool> BuildInUse;
+    readonly Dictionary<string, long> lastUsed = new Dictionary<string, long>();
+    void Touch(string build) { lastUsed[build] = Environment.TickCount64; }
+    bool InUse(string build) { return BuildInUse != null && BuildInUse(build); }
+
+    /// <summary>The build whose row can be taken over: not in use, preferring the one unused for longest. fits (may be null) narrows the choice first.</summary>
+    string Victim<T>(Dictionary<string, T> owners, string self, Func<T, bool> fits)
+    {
+        string best = null, bestFit = null;
+        long bestT = long.MaxValue, bestFitT = long.MaxValue;
+        foreach (KeyValuePair<string, T> kv in owners)
+        {
+            if (kv.Key == self || InUse(kv.Key)) continue;
+            long t;
+            if (!lastUsed.TryGetValue(kv.Key, out t)) t = 0;
+            if (t < bestT) { bestT = t; best = kv.Key; }
+            if (fits != null && fits(kv.Value) && t < bestFitT) { bestFitT = t; bestFit = kv.Key; }
+        }
+        return bestFit ?? best;
+    }
     readonly Dictionary<int, KeyValuePair<long, byte[]>> backups = new Dictionary<int, KeyValuePair<long, byte[]>>();
     readonly Dictionary<string, NpcSlotDef> npcSlotOf = new Dictionary<string, NpcSlotDef>();
     readonly Dictionary<int, KeyValuePair<long, byte[]>> npcBackups = new Dictionary<int, KeyValuePair<long, byte[]>>();
@@ -258,6 +283,8 @@ internal sealed partial class CustomNpc
         if (b.Ai == null && !b.Npc.HasValue) b.Ai = DEFAULT_AI;
         b.Level = Json.Int(Json.Get(v, "level"));
         b.Team = Json.Int(Json.Get(v, "team"));
+        double? sc = Json.Num(Json.First(v, "scale", "size"));
+        if (sc.HasValue && sc.Value > 0) b.Scale = Math.Max(0.05, Math.Min(20.0, sc.Value));
         double? hp = Json.Num(Json.Get(v, "hp"));
         b.Hp = hp ?? 1;
         if (b.Hp <= 0) b.Hp = 1;
@@ -318,6 +345,7 @@ internal sealed partial class CustomNpc
         if (b.Level.HasValue) o["level"] = b.Level.Value;
         o["hp"] = b.Hp;
         if (b.Team.HasValue) o["team"] = b.Team.Value;
+        if (b.Scale.HasValue && Math.Abs(b.Scale.Value - 1.0) > 0.0005) o["scale"] = Math.Round(b.Scale.Value, 4);
         Dictionary<string, object> st = new Dictionary<string, object>();
         foreach (string[] s in STATS) if (b.Stats.ContainsKey(s[0])) st[s[0]] = b.Stats[s[0]];
         if (st.Count > 0) o["stats"] = st;
@@ -541,6 +569,10 @@ internal sealed partial class CustomNpc
             }
             catch (Exception) { }
         }
+        // a name text can only be patched once: a second row with the same text would silently get the first one's name
+        HashSet<string> seenText = new HashSet<string>();
+        for (int i = 0; i < ns.Count; i++)
+            if (!seenText.Add(ns[i].Text)) { ns.RemoveAt(i); i--; }
         ns.Sort(delegate (NpcSlotDef a, NpcSlotDef b) { return b.Text.Length.CompareTo(a.Text.Length); });
         SLOTS = ci.ToArray();
         NPC_SLOTS = ns.ToArray();
@@ -728,13 +760,29 @@ internal sealed partial class CustomNpc
     int? SlotFor(Build b, Dictionary<int, long> rows)
     {
         int s;
+        Touch(b.Name);
         if (slotOf.TryGetValue(b.Name, out s) && rows.ContainsKey(s)) return s;
         HashSet<int> used = new HashSet<int>(slotOf.Values);
         foreach (int id in SLOTS)
             if (rows.ContainsKey(id) && !used.Contains(id)) { slotOf[b.Name] = id; return id; }
-        foreach (int id in SLOTS)
-            if (rows.ContainsKey(id)) { slotOf[b.Name] = id; return id; }
+        // every spare row belongs to a build: take over the one of a build that has nothing alive or queued.
+        // (The old code gave EVERY further build the first row, so two builds overwrote each other's equipment.)
+        string victim = Victim<int>(slotOf, b.Name, null);
+        if (victim != null && rows.ContainsKey(slotOf[victim]))
+        {
+            int id = slotOf[victim];
+            slotOf.Remove(victim);
+            slotOf[b.Name] = id;
+            return id;
+        }
         return null;
+    }
+
+    /// <summary>The names of the builds that hold a spare CharaInit row right now.</summary>
+    string SlotHolders()
+    {
+        List<string> l = new List<string>(slotOf.Keys);
+        return l.Count == 0 ? "none" : string.Join(", ", l.ToArray());
     }
 
     public sealed class AiRes { public int? Param; public int? Think; public Profile P; public string Note; }
@@ -853,7 +901,11 @@ internal sealed partial class CustomNpc
         int? slotN = SlotFor(b, rows);
         if (!slotN.HasValue)
         {
-            err = "No spare CharaInit row is available: list rows that exist in this game in custom_slots.json (\"charaInit\"). Now: " + (SLOTS.Length > 0 ? string.Join(", ", SLOTS) : "none") + ".";
+            if (SLOTS.Length == 0)
+                err = "No spare CharaInit row is listed: add rows that exist in this game to custom_slots.json (\"charaInit\").";
+            else
+                err = string.Format("All {0} spare CharaInit rows are held by custom NPCs that are alive or waiting ({1}). Dismiss one of them, or list more rows that exist in this game under \"charaInit\" in custom_slots.json. Copies of ONE build always share a row, so any number of copies is fine.",
+                                    SLOTS.Length, SlotHolders());
             return null;
         }
         int slot = slotN.Value;
@@ -897,8 +949,18 @@ internal sealed partial class CustomNpc
             }
         }
         NpcSlotDef ns = pp.HasValue ? ApplyNpcSlot(b, pp.Value) : null;
-        if (ns != null) PendingName = PatchText(ns.Text, CleanName(b));
-        else PendingName = pp.HasValue ? SetNameText(b, pp.Value) : null;
+        if (ns != null)
+        {
+            PendingName = PatchText(ns.Text, CleanName(b));
+            if (CleanName(b).Length > ns.Text.Length)
+                PendingName = (PendingName != null ? PendingName + "  " : "") + string.Format("name: cut to {0} characters (the longest spare name text this game has free; list a spare NPC row with a longer text under \"npcSlots\" for longer names)", ns.Text.Length);
+        }
+        else
+        {
+            PendingName = pp.HasValue ? SetNameText(b, pp.Value) : null;
+            string why = NpcSlotWhy(pp);
+            if (why != null) PendingName = (PendingName != null ? PendingName + "  " : "") + "name: " + why;
+        }
         if (flaskFixed)
         {
             PendingName = (PendingName != null ? PendingName + "  " : "") + "flask: the empty variant was swapped for the full flask (an NPC cannot drink an empty one)";
@@ -915,7 +977,27 @@ internal sealed partial class CustomNpc
             if (b.Stats.TryGetValue(st[0], out v)) G.WriteU8(a + (StatOffset(st) - 0x0) , (byte)Math.Max(1, Math.Min(99, v)));
         }
         npcSlot = ns != null ? (int?)ns.Id : null;
+        if (b.Scale.HasValue && Math.Abs(b.Scale.Value - 1.0) > 0.0005 && ns == null)
+            PendingName = (PendingName != null ? PendingName + "  " : "") + "size: no spare NPC row is free, so only the model is scaled (not the hitbox)";
         return slot;
+    }
+
+    /// <summary>Why this NPC has no spare row of its own (so it shows the AI's name): said in the status line instead of failing silently.</summary>
+    string NpcSlotWhy(int? aiParam)
+    {
+        if (NPC_SLOTS.Length == 0)
+            return "custom_slots.json lists no \"npcSlots\", so this NPC shows the AI's own name. Add spare NPC rows there ({ \"id\": <NpcParam row>, \"text\": <its name text> }) to give each custom NPC its own name.";
+        Dictionary<int, long> rows = RowsOf(6, false);
+        if (rows == null) return "NpcParam was not found yet, so this NPC shows the AI's name. Load into the game world first.";
+        if (aiParam.HasValue && !rows.ContainsKey(aiParam.Value)) return "the AI's NpcParam row " + aiParam.Value + " does not exist in this game, so its own name is shown.";
+        int exist = 0;
+        foreach (NpcSlotDef sl in NPC_SLOTS) if (rows.ContainsKey(sl.Id)) exist++;
+        if (exist == 0)
+            return string.Format("none of the {0} rows listed under \"npcSlots\" exist in this game's NpcParam, so this NPC shows the AI's name. Check the ids in custom_slots.json.", NPC_SLOTS.Length);
+        if (npcSlotOf.Count < exist)
+            return "its spare NPC row could not be prepared (the row size or a memory read failed), so this NPC shows the AI's name.";
+        return string.Format("all {0} spare NPC rows belong to custom NPCs that are alive or queued ({1}), so this NPC shows the AI's name. Dismiss one, or list more rows under \"npcSlots\". Copies of one build share a row, so any number of copies is fine.",
+                             exist, string.Join(", ", new List<string>(npcSlotOf.Keys).ToArray()));
     }
 
     // The name above a head / on the boss bar is a text from the game's NpcName table, picked by the NpcParam row's nameId.
@@ -1046,20 +1128,63 @@ internal sealed partial class CustomNpc
         foreach (KeyValuePair<string, string> kv in again) PatchText(kv.Key, kv.Value);
     }
 
+    /// <summary>Writes a new name over places that are already known (the text of a spare row that was renamed before), without searching the
+    /// game's memory again. A place is only used when it still holds the original text; null = nothing usable, search instead.</summary>
+    string RepatchKnown(string orig, string want, Dictionary<long, byte[]> known)
+    {
+        Dictionary<long, byte[]> store = new Dictionary<long, byte[]>();
+        byte[] lastNb = null;
+        string shown = null;
+        foreach (KeyValuePair<long, byte[]> kv in known)
+        {
+            byte[] now = G.Read(kv.Key, kv.Value.Length);
+            if (now == null || !SameBytes(now, kv.Value)) continue;
+            int len = (kv.Value.Length - 2) / 2;
+            if (len < 1) continue;
+            shown = want.Length > len ? want.Substring(0, len) : want;
+            byte[] nb = new byte[len * 2 + 2];
+            for (int i = 0; i < len; i++)
+            {
+                char ch = i < shown.Length ? shown[i] : '\0';
+                nb[i * 2] = (byte)(ch & 0xFF); nb[i * 2 + 1] = (byte)(ch >> 8);
+            }
+            if (!G.Write(kv.Key, nb)) continue;
+            store[kv.Key] = kv.Value;
+            lastNb = nb;
+        }
+        if (store.Count == 0) return null;
+        string msg = string.Format("name '{0}' set ({1} place(s))", shown, store.Count);
+        lock (nameLock)
+        {
+            nameBackups[orig] = store;
+            nameKeys[orig] = want;
+            nameMsgs[orig] = msg;
+            nameNew[orig] = lastNb;
+        }
+        return msg;
+    }
+
     string PatchTextNow(string orig, string want)
     {
         List<string> cands = new List<string>();
+        Dictionary<long, byte[]> reuse = null;
         lock (nameLock)
         {
             Dictionary<long, byte[]> prev;
             if (nameBackups.TryGetValue(orig, out prev))
             {
                 foreach (KeyValuePair<long, byte[]> kv in prev) G.Write(kv.Key, kv.Value);
+                reuse = prev;
                 nameBackups.Remove(orig);
                 nameKeys.Remove(orig);
                 nameMsgs.Remove(orig);
                 nameNew.Remove(orig);
             }
+        }
+        if (reuse != null && reuse.Count > 0)
+        {
+            string fast = RepatchKnown(orig, want, reuse);        // a spare row handed to the next build: no new search needed
+            if (fast != null) return fast;
         }
         cands.Add(orig);
         int comma = orig.IndexOf(',');
@@ -1114,6 +1239,17 @@ internal sealed partial class CustomNpc
         return RowNm.TryGetValue(param, out nm) ? PatchText(nm, CleanName(b)) : null;
     }
 
+    /// <summary>The build's size: the hit capsule of its own NpcParam row is scaled with it (hitHeight +14, hitRadius +18, hitYOffset +20,
+    /// chrHitHeight +154, chrHitRadius +158 - all floats). The model itself is scaled live by the engine.</summary>
+    void ScaleHitbox(long row, double scale)
+    {
+        foreach (int off in new int[] { 0x14, 0x18, 0x20, 0x154, 0x158 })
+        {
+            float? v = G.ReadF32(row + off);
+            if (v.HasValue && v.Value > 0) G.WriteF32(row + off, (float)(v.Value * scale));
+        }
+    }
+
     /// <summary>Copy the AI's NpcParam row into this build's own spare row (the spare row keeps its own nameId).</summary>
     NpcSlotDef ApplyNpcSlot(Build b, int aiParam)
     {
@@ -1123,6 +1259,7 @@ internal sealed partial class CustomNpc
         int sz = RowSizeOf(6, rows, baseT);
         if (sz == 0) return null;
         NpcSlotDef slot;
+        Touch(b.Name);
         if (!npcSlotOf.TryGetValue(b.Name, out slot))
         {
             HashSet<int> used = new HashSet<int>();
@@ -1136,6 +1273,16 @@ internal sealed partial class CustomNpc
                 if (sl.Text.Length >= want) fit = sl;             // keeps going: the last one that fits is the shortest
             }
             slot = fit ?? longest;
+            if (slot == null)
+            {
+                // none free: take over the row of a build with nothing alive or queued (one whose text is long enough if there is one)
+                string victim = Victim<NpcSlotDef>(npcSlotOf, b.Name, delegate (NpcSlotDef d) { return d.Text.Length >= want; });
+                if (victim != null && rows.ContainsKey(npcSlotOf[victim].Id))
+                {
+                    slot = npcSlotOf[victim];
+                    npcSlotOf.Remove(victim);
+                }
+            }
             if (slot != null) npcSlotOf[b.Name] = slot;
         }
         if (slot == null) return null;
@@ -1151,6 +1298,7 @@ internal sealed partial class CustomNpc
         int nameId = G.ReadI32(a + 0xC) ?? 0;
         G.Write(a, src);
         G.WriteI32(a + 0xC, nameId);
+        if (b.Scale.HasValue && Math.Abs(b.Scale.Value - 1.0) > 0.0005) ScaleHitbox(a, b.Scale.Value);
         return slot;
     }
 
@@ -1704,6 +1852,7 @@ internal sealed partial class CustomNpc
         E.QueueSummon(t, mode, count, o);
         List<string> w = Warnings(b);
         if (note != null) w.Add(note);
+        if (count > Engine.MAX_COPIES) w.Add("one request is capped at " + Engine.MAX_COPIES + " copies, press Summon again for more");
         E.StatusCb(string.Format("Summoning {0} x {1} as {2}...{3}", Math.Max(1, Math.Min(Engine.MAX_COPIES, count)), b.Name,
                                  Catalog.ModeName(mode), w.Count > 0 ? "  Note: " + string.Join("; ", w) + "." : ""),
                    w.Count > 0 ? "info" : null);
